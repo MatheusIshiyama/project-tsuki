@@ -1,0 +1,19 @@
+{
+  "name": "Sample",
+  "voice": {
+    "provider": "piper",
+    "voiceId": "",
+    "speed": 1.0
+  },
+  "expressions": {
+    "neutral": "idle",
+    "happy": "smile",
+    "excited": "excited",
+    "sad": "sad",
+    "angry": "angry",
+    "surprised": "surprised",
+    "sleepy": "sleepy",
+    "teasing": "smirk",
+    "soft": "soft"
+  }
+}
