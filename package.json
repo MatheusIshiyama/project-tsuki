@@ -12,7 +12,8 @@
     "typecheck": "tsc --noEmit",
     "dev": "tsx watch --env-file=.env src/index.ts",
     "build": "node scripts/build.mjs",
-    "start": "node --env-file=.env --enable-source-maps dist/index.js"
+    "start": "node --env-file=.env --enable-source-maps dist/index.js",
+    "memory:inspect": "node scripts/inspect-memory.mjs"
   },
   "dependencies": {
     "@huggingface/transformers": "^4.3.2",
