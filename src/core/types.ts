@@ -11,6 +11,7 @@ export interface Author {
 
 export interface IncomingMessage {
   surface: string;
+  conversationId: string;
   mode: Mode;
   author: Author;
   text: string;

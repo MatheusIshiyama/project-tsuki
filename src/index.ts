@@ -2,6 +2,7 @@ import { loadEnv } from '@/config/env';
 import { Brain } from '@/core/brain';
 import { loadCharacter } from '@/core/character';
 import { logger } from '@/core/logger';
+import { ShortTermMemory } from '@/memory/short-term';
 import { LLMRouter } from '@/providers/llm';
 import { OpenRouterProvider } from '@/providers/llm/openrouter';
 import { DiscordSurface } from '@/surfaces/discord';
@@ -13,9 +14,15 @@ async function bootstrap(): Promise<void> {
 
   const llm = new LLMRouter([new OpenRouterProvider({ apiKey: env.OPENROUTER_API_KEY })]);
 
+  const memory = new ShortTermMemory({
+    maxTurns: 20,
+    ttlMs: 6 * 60 * 60 * 1000,
+  });
+
   const brain = new Brain({
     character,
     llm,
+    memory,
     personaModel: env.LLM_PERSONA_MODEL,
   });
 

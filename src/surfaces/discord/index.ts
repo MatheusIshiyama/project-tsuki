@@ -52,6 +52,7 @@ export class DiscordSurface implements Surface {
   private async processMessage(handler: MessageHandler, message: Message): Promise<void> {
     const incoming: IncomingMessage = {
       surface: this.name,
+      conversationId: message.channelId,
       mode: this.mode,
       author: {
         id: message.author.id,

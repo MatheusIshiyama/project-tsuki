@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { logger } from '@/core/logger';
 
 import type { Character, CharacterResponse, IncomingMessage } from '@/core/types';
+import type { ShortTermMemory } from '@/memory/short-term';
 import type { LLMRouter } from '@/providers/llm';
 
 const responseSchema = z.object({
@@ -15,22 +16,35 @@ const responseSchema = z.object({
 export interface BrainOptions {
   character: Character;
   llm: LLMRouter;
+  memory: ShortTermMemory;
   personaModel: string;
 }
 
 export class Brain {
   private readonly character: Character;
   private readonly llm: LLMRouter;
+  private readonly memory: ShortTermMemory;
   private readonly personaModel: string;
 
   constructor(options: BrainOptions) {
     this.character = options.character;
     this.llm = options.llm;
+    this.memory = options.memory;
     this.personaModel = options.personaModel;
   }
 
   // TODO: conversation memory, she answers each message without context for now
   async handle(message: IncomingMessage): Promise<CharacterResponse> {
+    const key = `${message.surface}:${message.conversationId}:${message.mode}`;
+
+    const history = this.memory.history(key).map((turn) => ({
+      role: turn.role,
+      content:
+        turn.role === 'assistant'
+          ? JSON.stringify({ thought: null, speech: turn.text, emotion: 'neutral', intensity: 0.5 })
+          : `${turn.authorName}: ${turn.text}`,
+    }));
+
     const systemPrompt = [
       this.character.soul,
       '',
@@ -49,13 +63,40 @@ export class Brain {
     try {
       const result = await this.llm.complete(
         [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: message.text },
+          {
+            role: 'system',
+            content: systemPrompt,
+          },
+          ...history,
+          {
+            role: 'user',
+            content: message.text,
+          },
         ],
         { model: this.personaModel, temperature: 0.8 },
       );
 
-      const parsed = responseSchema.parse(JSON.parse(result.text));
+      const start = result.text.indexOf('{');
+      const end = result.text.lastIndexOf('}');
+      const raw = start >= 0 && end > start ? result.text.slice(start, end + 1) : result.text;
+
+      const parsed = responseSchema.parse(JSON.parse(raw));
+
+      this.memory.remember(key, {
+        role: 'user',
+        authorName: message.author.displayName,
+        text: message.text,
+        at: message.receivedAt,
+      });
+
+      if (parsed.speech) {
+        this.memory.remember(key, {
+          role: 'assistant',
+          authorName: null,
+          text: parsed.speech,
+          at: new Date(),
+        });
+      }
 
       return parsed;
     } catch (error) {
