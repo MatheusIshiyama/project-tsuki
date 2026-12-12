@@ -1,5 +1,6 @@
 {
   "name": "Sample",
+  "language": "pt-BR",
   "voice": {
     "provider": "piper",
     "voiceId": "",

@@ -25,11 +25,25 @@ export interface CharacterResponse {
   intensity: number; // ? 0 to 1. Drives how strong the avatar expression should be.
 }
 
+export interface CharacterVoice {
+  provider: string;
+  voiceId: string;
+  speed: number;
+}
+
+export type CharacterExpressions = Record<Emotion, string>;
+
 export interface CharacterConfig {
   name: string;
+  language: string;
+  voice: CharacterVoice;
+  expressions: CharacterExpressions;
 }
 
 export interface Character {
   name: string;
+  language: string;
   soul: string;
+  voice: CharacterVoice;
+  expressions: CharacterExpressions;
 }
