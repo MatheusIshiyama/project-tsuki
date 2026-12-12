@@ -1,27 +1,30 @@
 import { loadEnv } from '@/config/env';
+import { Brain } from '@/core/brain';
+import { loadCharacter } from '@/core/character';
 import { logger } from '@/core/logger';
+import { LLMRouter } from '@/providers/llm';
+import { OpenRouterProvider } from '@/providers/llm/openrouter';
 import { DiscordSurface } from '@/surfaces/discord';
-
-import type { CharacterResponse, IncomingMessage } from '@/core/types';
-
-async function handleMessage(message: IncomingMessage): Promise<CharacterResponse> {
-  return {
-    thought: null,
-    speech: `echo: ${message.text}`,
-    emotion: 'neutral',
-    intensity: 0.5,
-  };
-}
 
 async function bootstrap(): Promise<void> {
   const env = loadEnv();
+
+  const character = await loadCharacter(env.CHARACTER_PATH);
+
+  const llm = new LLMRouter([new OpenRouterProvider({ apiKey: env.OPENROUTER_API_KEY })]);
+
+  const brain = new Brain({
+    character,
+    llm,
+    personaModel: env.LLM_PERSONA_MODEL,
+  });
 
   const discord = new DiscordSurface({
     ownerId: env.DISCORD_OWNER_ID,
     token: env.DISCORD_TOKEN,
   });
 
-  await discord.start(handleMessage);
+  await discord.start((message) => brain.handle(message));
 
   logger.success('Project Tsuki started', { tag: 'bootstrap' });
 }

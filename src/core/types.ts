@@ -24,3 +24,12 @@ export interface CharacterResponse {
   emotion: Emotion;
   intensity: number; // ? 0 to 1. Drives how strong the avatar expression should be.
 }
+
+export interface CharacterConfig {
+  name: string;
+}
+
+export interface Character {
+  name: string;
+  soul: string;
+}
