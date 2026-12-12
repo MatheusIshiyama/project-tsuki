@@ -10,6 +10,7 @@ const envSchema = z.object({
   // ? LLM provider
   OPENROUTER_API_KEY: z.string().min(1),
   LLM_PERSONA_MODEL: z.string().min(1),
+  LLM_MEMORY_MODEL: z.string().optional(),
 
   // ? Discord surface
   DISCORD_OWNER_ID: z.string().min(1),

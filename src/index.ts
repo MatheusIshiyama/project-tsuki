@@ -4,6 +4,7 @@ import { loadEnv } from '@/config/env';
 import { Brain } from '@/core/brain';
 import { loadCharacter } from '@/core/character';
 import { logger } from '@/core/logger';
+import { MemoryExtractor } from '@/memory/extraction';
 import { LanceMemoryStore } from '@/memory/long-term';
 import { ShortTermMemory } from '@/memory/short-term';
 import { LocalEmbeddingProvider } from '@/providers/embedding/local';
@@ -35,11 +36,19 @@ async function bootstrap(): Promise<void> {
     embedding,
   });
 
+  const extractor = new MemoryExtractor({
+    llm,
+    store: longTermMemory,
+    model: env.LLM_MEMORY_MODEL || env.LLM_PERSONA_MODEL,
+    characterName: character.name,
+  });
+
   const brain = new Brain({
     character,
     llm,
     memory,
     longTermMemory,
+    extractor,
     personaModel: env.LLM_PERSONA_MODEL,
   });
 

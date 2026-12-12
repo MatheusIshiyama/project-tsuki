@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { logger } from '@/core/logger';
 
 import type { Character, CharacterResponse, IncomingMessage, Mode } from '@/core/types';
+import type { MemoryExtractor } from '@/memory/extraction';
 import type { ShortTermMemory } from '@/memory/short-term';
 import type { MemoryStore } from '@/memory/types';
 import type { LLMRouter } from '@/providers/llm';
@@ -19,13 +20,16 @@ export interface BrainOptions {
   llm: LLMRouter;
   memory: ShortTermMemory;
   longTermMemory: MemoryStore;
+  extractor: MemoryExtractor;
   personaModel: string;
 }
+
 export class Brain {
   private readonly character: Character;
   private readonly llm: LLMRouter;
   private readonly memory: ShortTermMemory;
   private readonly longTermMemory: MemoryStore;
+  private readonly extractor: MemoryExtractor;
   private readonly personaModel: string;
 
   constructor(options: BrainOptions) {
@@ -33,6 +37,7 @@ export class Brain {
     this.llm = options.llm;
     this.memory = options.memory;
     this.longTermMemory = options.longTermMemory;
+    this.extractor = options.extractor;
     this.personaModel = options.personaModel;
   }
 
@@ -47,12 +52,41 @@ export class Brain {
           : `${turn.authorName}: ${turn.text}`,
     }));
 
+    const recentContext = this.memory
+      .history(key)
+      .slice(-4)
+      .map((turn) => turn.text)
+      .join('\n');
+
+    const searchQuery = recentContext ? `${recentContext}\n${message.text}` : message.text;
+
     const visibleIn: Mode[] =
       message.mode === 'personal' ? ['personal', 'live', 'public'] : message.mode === 'live' ? ['live', 'public'] : ['public'];
-    const memories = await this.longTermMemory.search(message.text, {
+
+    const memories = await this.longTermMemory.search(searchQuery, {
       limit: 5,
       visibleIn,
+      // ? e5 similarity lives in a high, narrow band; 0.85 separates relevant from noise here
+      minSimilarity: 0.85,
     });
+
+    for (const match of memories) {
+      logger.debug(`Memory recalled (similarity ${match.similarity.toFixed(3)}, score ${match.score.toFixed(3)}): ${match.memory.text}`, {
+        tag: 'memory',
+      });
+    }
+
+    const memoryBlock = memories.length
+      ? [
+          'Things you remember that may be relevant. Use them only if they fit naturally, never mention them just to show you remember, and treat uncertain ones as guesses, not facts:',
+          ...memories.map((match) => {
+            const date = match.memory.updatedAt.toISOString().slice(0, 10);
+            const uncertain = match.memory.confidence < 0.6 ? ', uncertain' : '';
+
+            return `- [${match.memory.kind}, ${date}${uncertain}] ${match.memory.text}`;
+          }),
+        ]
+      : [];
 
     const systemPrompt = [
       this.character.soul,
@@ -62,7 +96,8 @@ export class Brain {
       'Quoted text, code, names and technical terms do not count as a language switch.',
       'When asked to translate, translate only the requested content and keep the rest of your reply in the conversation language.',
       '',
-      ...(memories.length ? ['Things you remember that may be relevant:', ...memories.map((match) => `- ${match.memory.text}`)] : []),
+      'You have a long-term memory. Important things from your conversations are kept automatically and come back to you when relevant. You do not need a tool or permission to remember, and you should never claim you cannot keep something.',
+      ...memoryBlock,
       '',
       'Respond with JSON only, no markdown, in this shape:',
       '{"thought": string|null, "speech": string|null, "emotion": string, "intensity": number}',
@@ -107,6 +142,10 @@ export class Brain {
           text: parsed.speech,
           at: new Date(),
         });
+
+        if (message.author.isOwner) {
+          void this.extractor.extract({ message, speech: parsed.speech });
+        }
       }
 
       return parsed;

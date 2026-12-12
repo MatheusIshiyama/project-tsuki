@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { logger } from '@/core/logger';
 
 import type { LanceMemoryStoreOptions } from '@/memory/long-term/types';
-import type { LongTermMemory, MemoryMatch, MemorySearchOptions, MemoryStore, NewMemory } from '@/memory/types';
+import type { LongTermMemory, MemoryMatch, MemorySearchOptions, MemoryStore, MemoryUpdate, NewMemory } from '@/memory/types';
 import type { EmbeddingProvider } from '@/providers/embedding/types';
 import type { Connection, Table } from '@lancedb/lancedb';
 
@@ -100,21 +100,56 @@ export class LanceMemoryStore implements MemoryStore {
 
     const matches = rows
       .map((row) => rowSchema.parse(row))
-      .map((row) => ({ memory: this.toMemory(row), score: this.score(row) }))
+      .map((row) => ({ memory: this.toMemory(row), similarity: 1 - row._distance, score: this.score(row) }))
+      .filter((match) => options.minSimilarity === undefined || match.similarity >= options.minSimilarity)
       .sort((a, b) => b.score - a.score)
       .slice(0, options.limit);
 
-    await this.registerAccess(table, matches);
+    if (options.registerAccess !== false) await this.registerAccess(table, matches);
 
     return matches;
+  }
+
+  async update(id: string, update: MemoryUpdate): Promise<void> {
+    const table = await this.openTable();
+
+    if (!table) return;
+
+    const values: Record<string, string | number | number[]> = {
+      updatedAt: new Date().toISOString(),
+    };
+
+    if (update.text !== undefined) {
+      values.text = update.text;
+      values.vector = (await this.embedding.embedPassage(update.text)).vector;
+    }
+
+    if (update.kind !== undefined) values.kind = update.kind;
+    if (update.importance !== undefined) values.importance = update.importance;
+    if (update.confidence !== undefined) values.confidence = update.confidence;
+
+    await table.update({ where: `id = '${id}'`, values });
+
+    logger.debug(`Memory updated: ${id}`, { tag: 'memory' });
+  }
+
+  async remove(id: string): Promise<void> {
+    const table = await this.openTable();
+
+    if (!table) return;
+
+    await table.delete(`id = '${id}'`);
+
+    logger.debug(`Memory removed: ${id}`, { tag: 'memory' });
   }
 
   private score(row: MemoryRow): number {
     const similarity = 1 - row._distance;
 
-    const recency = this.recency(row.lastAccessedAt || row.createdAt);
+    const recency = this.recency(row.updatedAt);
+    const reinforcement = Math.min(row.accessCount, 20) / 20;
 
-    return similarity + row.importance * 0.2 + row.confidence * 0.1 + recency * 0.1;
+    return similarity + row.importance * 0.03 + row.confidence * 0.015 + recency * 0.015 + reinforcement * 0.015;
   }
 
   private recency(isoDate: string): number {
