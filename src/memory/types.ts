@@ -67,6 +67,7 @@ export interface MemoryMatch {
 export interface MemoryStore {
   add(memory: NewMemory): Promise<LongTermMemory>;
   search(query: string, options: MemorySearchOptions): Promise<MemoryMatch[]>;
+  markAccessed(ids: string[]): Promise<void>;
   update(id: string, update: MemoryUpdate): Promise<void>;
   remove(id: string): Promise<void>;
 }

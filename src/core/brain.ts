@@ -5,8 +5,9 @@ import { logger } from '@/core/logger';
 import type { Character, CharacterResponse, IncomingMessage, Mode } from '@/core/types';
 import type { MemoryExtractor } from '@/memory/extraction';
 import type { ShortTermMemory } from '@/memory/short-term';
-import type { MemoryStore } from '@/memory/types';
+import type { MemoryMatch, MemoryStore } from '@/memory/types';
 import type { LLMRouter } from '@/providers/llm';
+import type { RerankerProvider } from '@/providers/reranker/types';
 
 const responseSchema = z.object({
   thought: z.string().nullable(),
@@ -20,6 +21,7 @@ export interface BrainOptions {
   llm: LLMRouter;
   memory: ShortTermMemory;
   longTermMemory: MemoryStore;
+  reranker: RerankerProvider;
   extractor: MemoryExtractor;
   personaModel: string;
 }
@@ -29,6 +31,7 @@ export class Brain {
   private readonly llm: LLMRouter;
   private readonly memory: ShortTermMemory;
   private readonly longTermMemory: MemoryStore;
+  private readonly reranker: RerankerProvider;
   private readonly extractor: MemoryExtractor;
   private readonly personaModel: string;
 
@@ -37,6 +40,7 @@ export class Brain {
     this.llm = options.llm;
     this.memory = options.memory;
     this.longTermMemory = options.longTermMemory;
+    this.reranker = options.reranker;
     this.extractor = options.extractor;
     this.personaModel = options.personaModel;
   }
@@ -63,17 +67,48 @@ export class Brain {
     const visibleIn: Mode[] =
       message.mode === 'personal' ? ['personal', 'live', 'public'] : message.mode === 'live' ? ['live', 'public'] : ['public'];
 
-    const memories = await this.longTermMemory.search(searchQuery, {
-      limit: 5,
+    const candidates = await this.longTermMemory.search(searchQuery, {
+      limit: 20,
       visibleIn,
-      // ? e5 similarity lives in a high, narrow band; 0.85 separates relevant from noise here
-      minSimilarity: 0.85,
+      // ? loose triage only; the reranker decides relevance below
+      minSimilarity: 0.78,
+      registerAccess: false,
     });
 
-    for (const match of memories) {
-      logger.debug(`Memory recalled (similarity ${match.similarity.toFixed(3)}, score ${match.score.toFixed(3)}): ${match.memory.text}`, {
+    let memories: MemoryMatch[];
+
+    try {
+      // ? vector search uses context to build the pool; the reranker judges the current message only
+      const { scores, latencyMs } = await this.reranker.score(
+        message.text,
+        candidates.map((candidate) => candidate.memory.text),
+      );
+
+      const ranked = candidates
+        .map((candidate, index) => ({ ...candidate, rerankScore: scores[index] ?? 0 }))
+        .sort((a, b) => b.rerankScore - a.rerankScore);
+
+      memories = ranked.filter((match) => match.rerankScore >= 0.1).slice(0, 5);
+
+      for (const match of ranked) {
+        logger.debug(
+          `Memory candidate (similarity ${match.similarity.toFixed(3)}, rerank ${match.rerankScore.toFixed(3)}): ${match.memory.text}`,
+          { tag: 'memory' },
+        );
+      }
+
+      logger.debug(`Reranked ${candidates.length} candidate(s) in ${latencyMs}ms, kept ${memories.length}`, {
         tag: 'memory',
       });
+    } catch (error) {
+      // ! reranker down should not silence her; fall back to the similarity cut
+      logger.warn('Reranker failed, falling back to similarity recall', { tag: 'memory', data: error });
+
+      memories = candidates.filter((candidate) => candidate.similarity >= 0.85).slice(0, 5);
+    }
+
+    if (memories.length) {
+      await this.longTermMemory.markAccessed(memories.map((match) => match.memory.id));
     }
 
     const memoryBlock = memories.length

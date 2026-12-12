@@ -10,6 +10,7 @@ import { ShortTermMemory } from '@/memory/short-term';
 import { LocalEmbeddingProvider } from '@/providers/embedding/local';
 import { LLMRouter } from '@/providers/llm';
 import { OpenRouterProvider } from '@/providers/llm/openrouter';
+import { LocalRerankerProvider } from '@/providers/reranker/local';
 import { DiscordSurface } from '@/surfaces/discord';
 
 async function bootstrap(): Promise<void> {
@@ -36,6 +37,10 @@ async function bootstrap(): Promise<void> {
     embedding,
   });
 
+  const reranker = new LocalRerankerProvider({
+    cachePath: join(env.RUNTIME_PATH, 'models'),
+  });
+
   const extractor = new MemoryExtractor({
     llm,
     store: longTermMemory,
@@ -48,6 +53,7 @@ async function bootstrap(): Promise<void> {
     llm,
     memory,
     longTermMemory,
+    reranker,
     extractor,
     personaModel: env.LLM_PERSONA_MODEL,
   });

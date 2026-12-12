@@ -105,9 +105,31 @@ export class LanceMemoryStore implements MemoryStore {
       .sort((a, b) => b.score - a.score)
       .slice(0, options.limit);
 
-    if (options.registerAccess !== false) await this.registerAccess(table, matches);
+    if (options.registerAccess !== false) {
+      await this.markAccessed(matches.map((match) => match.memory.id));
+    }
 
     return matches;
+  }
+
+  async markAccessed(ids: string[]): Promise<void> {
+    if (!ids.length) return;
+
+    const table = await this.openTable();
+
+    if (!table) return;
+
+    const now = new Date().toISOString();
+
+    for (const id of ids) {
+      await table.update({
+        where: `id = '${id}'`,
+        valuesSql: {
+          accessCount: 'accessCount + 1',
+          lastAccessedAt: `'${now}'`,
+        },
+      });
+    }
   }
 
   async update(id: string, update: MemoryUpdate): Promise<void> {
@@ -156,20 +178,6 @@ export class LanceMemoryStore implements MemoryStore {
     const ageDays = (Date.now() - new Date(isoDate).getTime()) / 86_400_000;
 
     return Math.exp(-ageDays / 30);
-  }
-
-  private async registerAccess(table: Table, matches: MemoryMatch[]): Promise<void> {
-    const now = new Date().toISOString();
-
-    for (const match of matches) {
-      await table.update({
-        where: `id = '${match.memory.id}'`,
-        valuesSql: {
-          accessCount: 'accessCount + 1',
-          lastAccessedAt: `'${now}'`,
-        },
-      });
-    }
   }
 
   private toMemory(row: MemoryRow): LongTermMemory {
