@@ -1,3 +1,5 @@
+import { join } from 'node:path';
+
 import { loadEnv } from '@/config/env';
 import { Brain } from '@/core/brain';
 import { loadCharacter } from '@/core/character';
@@ -15,9 +17,12 @@ async function bootstrap(): Promise<void> {
   const llm = new LLMRouter([new OpenRouterProvider({ apiKey: env.OPENROUTER_API_KEY })]);
 
   const memory = new ShortTermMemory({
+    filePath: join(env.RUNTIME_PATH, 'memory', 'short-term.json'),
     maxTurns: 20,
     ttlMs: 6 * 60 * 60 * 1000,
   });
+
+  await memory.load();
 
   const brain = new Brain({
     character,

@@ -6,6 +6,7 @@ export interface ConversationTurn {
 }
 
 export interface ShortTermMemoryOptions {
+  filePath: string;
   maxTurns: number;
   ttlMs: number;
 }

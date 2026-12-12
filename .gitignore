@@ -18,6 +18,7 @@ characters/private/
 *.log
 logs/
 coverage/
+/runtime/
 
 # editor and OS
 .vscode/*
