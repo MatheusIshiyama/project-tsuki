@@ -1,4 +1,4 @@
-import type { CharacterResponse, IncomingMessage, Mode } from '@/core/types';
+import type { CharacterResponse, IncomingMessage } from '@/core/types';
 
 export interface SurfaceCapabilities {
   voiceIn: boolean;
@@ -11,7 +11,6 @@ export type MessageHandler = (message: IncomingMessage) => Promise<CharacterResp
 
 export interface Surface {
   readonly name: string;
-  readonly mode: Mode;
   readonly capabilities: SurfaceCapabilities;
 
   start(handler: MessageHandler): Promise<void>;

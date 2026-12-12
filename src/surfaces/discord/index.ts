@@ -1,16 +1,16 @@
-import { Client, Events } from 'discord.js';
+import { Client } from 'discord.js';
 
 import { logger } from '@/core/logger';
+import { DISCORD_COMMANDS } from '@/surfaces/discord/commands';
 import { DISCORD_CLIENT_OPTIONS } from '@/surfaces/discord/config';
+import { DISCORD_EVENTS } from '@/surfaces/discord/events';
 
-import type { IncomingMessage, Mode } from '@/core/types';
-import type { DiscordSurfaceOptions } from '@/surfaces/discord/types';
+import type { ChannelConfig } from '@/database/types';
+import type { DiscordContext, DiscordSurfaceOptions } from '@/surfaces/discord/types';
 import type { MessageHandler, Surface, SurfaceCapabilities } from '@/surfaces/types';
-import type { Message } from 'discord.js';
 
 export class DiscordSurface implements Surface {
   readonly name = 'discord';
-  readonly mode: Mode = 'personal';
 
   readonly capabilities: SurfaceCapabilities = {
     voiceIn: false,
@@ -20,56 +20,41 @@ export class DiscordSurface implements Surface {
   };
 
   private readonly client: Client;
-
-  private readonly ownerId: string;
-  private readonly token: string;
+  private readonly options: DiscordSurfaceOptions;
+  private readonly configs = new Map<string, ChannelConfig>();
 
   constructor(options: DiscordSurfaceOptions) {
-    this.ownerId = options.ownerId;
-    this.token = options.token;
+    this.options = options;
+
+    for (const config of options.channelConfigs.list(this.name)) {
+      this.configs.set(config.channelId, config);
+    }
 
     this.client = new Client(DISCORD_CLIENT_OPTIONS);
   }
 
   async start(handler: MessageHandler): Promise<void> {
-    this.client.on(Events.MessageCreate, (message) => {
-      if (message.author.bot) return;
+    const context: DiscordContext = {
+      client: this.client,
+      ownerId: this.options.ownerId,
+      characterName: this.options.characterName,
+      channelConfigs: this.options.channelConfigs,
+      configs: this.configs,
+      cooldowns: new Map(),
+      handler,
+      onChannelModeChange: this.options.onChannelModeChange,
+    };
 
-      if (message.author.id !== this.ownerId) return;
+    for (const event of DISCORD_EVENTS) event.register(context);
 
-      void this.processMessage(handler, message);
-    });
+    await this.client.login(this.options.token);
 
-    await this.client.login(this.token);
+    await this.client.application?.commands.set(DISCORD_COMMANDS.map((command) => command.data.toJSON()));
 
     logger.success('Connected to Discord', { tag: 'discord' });
   }
 
   async stop(): Promise<void> {
     await this.client.destroy();
-  }
-
-  private async processMessage(handler: MessageHandler, message: Message): Promise<void> {
-    const incoming: IncomingMessage = {
-      surface: this.name,
-      conversationId: message.channelId,
-      mode: this.mode,
-      author: {
-        id: message.author.id,
-        displayName: message.author.displayName,
-        isOwner: true,
-      },
-      text: message.content,
-      priority: 10,
-      receivedAt: new Date(),
-    };
-
-    try {
-      const response = await handler(incoming);
-
-      if (response.speech) await message.reply(response.speech);
-    } catch (error) {
-      logger.error('Failed to handle Discord message', { tag: 'discord', data: error });
-    }
   }
 }

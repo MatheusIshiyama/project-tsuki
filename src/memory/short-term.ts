@@ -81,6 +81,14 @@ export class ShortTermMemory {
     this.scheduleSave();
   }
 
+  clearByPrefix(prefix: string): void {
+    for (const key of this.conversations.keys()) {
+      if (key.startsWith(prefix)) this.conversations.delete(key);
+    }
+
+    this.scheduleSave();
+  }
+
   private scheduleSave(): void {
     if (this.saveTimer) clearTimeout(this.saveTimer);
 

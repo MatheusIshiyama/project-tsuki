@@ -1,9 +1,12 @@
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { loadEnv } from '@/config/env';
 import { Brain } from '@/core/brain';
 import { loadCharacter } from '@/core/character';
 import { logger } from '@/core/logger';
+import { openDatabase } from '@/database';
+import { ChannelConfigRepository } from '@/database/channel-configs';
 import { MemoryExtractor } from '@/memory/extraction';
 import { LanceMemoryStore } from '@/memory/long-term';
 import { ShortTermMemory } from '@/memory/short-term';
@@ -19,6 +22,11 @@ async function bootstrap(): Promise<void> {
   const character = await loadCharacter(env.CHARACTER_PATH);
 
   const llm = new LLMRouter([new OpenRouterProvider({ apiKey: env.OPENROUTER_API_KEY })]);
+
+  const database = openDatabase({
+    filePath: join(env.RUNTIME_PATH, 'tsuki.db'),
+    migrationsPath: fileURLToPath(new URL('../drizzle', import.meta.url)),
+  });
 
   const memory = new ShortTermMemory({
     filePath: join(env.RUNTIME_PATH, 'memory', 'short-term.json'),
@@ -61,7 +69,24 @@ async function bootstrap(): Promise<void> {
   const discord = new DiscordSurface({
     ownerId: env.DISCORD_OWNER_ID,
     token: env.DISCORD_TOKEN,
+    characterName: character.name,
+    channelConfigs: new ChannelConfigRepository(database.db),
+    onChannelModeChange: (channelId): void => {
+      memory.clearByPrefix(`discord:${channelId}:`);
+      memory.clearByPrefix(`discord:${channelId}/`);
+    },
   });
+
+  const shutdown = async (): Promise<void> => {
+    await discord.stop();
+
+    database.close();
+
+    process.exit(0);
+  };
+
+  process.once('SIGINT', () => void shutdown());
+  process.once('SIGTERM', () => void shutdown());
 
   await discord.start((message) => brain.handle(message));
 
