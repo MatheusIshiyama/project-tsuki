@@ -4,7 +4,9 @@ import { loadEnv } from '@/config/env';
 import { Brain } from '@/core/brain';
 import { loadCharacter } from '@/core/character';
 import { logger } from '@/core/logger';
+import { LanceMemoryStore } from '@/memory/long-term';
 import { ShortTermMemory } from '@/memory/short-term';
+import { LocalEmbeddingProvider } from '@/providers/embedding/local';
 import { LLMRouter } from '@/providers/llm';
 import { OpenRouterProvider } from '@/providers/llm/openrouter';
 import { DiscordSurface } from '@/surfaces/discord';
@@ -24,10 +26,20 @@ async function bootstrap(): Promise<void> {
 
   await memory.load();
 
+  const embedding = new LocalEmbeddingProvider({
+    cachePath: join(env.RUNTIME_PATH, 'models'),
+  });
+
+  const longTermMemory = new LanceMemoryStore({
+    directoryPath: join(env.RUNTIME_PATH, 'memory', 'long-term'),
+    embedding,
+  });
+
   const brain = new Brain({
     character,
     llm,
     memory,
+    longTermMemory,
     personaModel: env.LLM_PERSONA_MODEL,
   });
 

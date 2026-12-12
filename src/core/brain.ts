@@ -2,8 +2,9 @@ import { z } from 'zod';
 
 import { logger } from '@/core/logger';
 
-import type { Character, CharacterResponse, IncomingMessage } from '@/core/types';
+import type { Character, CharacterResponse, IncomingMessage, Mode } from '@/core/types';
 import type { ShortTermMemory } from '@/memory/short-term';
+import type { MemoryStore } from '@/memory/types';
 import type { LLMRouter } from '@/providers/llm';
 
 const responseSchema = z.object({
@@ -17,23 +18,24 @@ export interface BrainOptions {
   character: Character;
   llm: LLMRouter;
   memory: ShortTermMemory;
+  longTermMemory: MemoryStore;
   personaModel: string;
 }
-
 export class Brain {
   private readonly character: Character;
   private readonly llm: LLMRouter;
   private readonly memory: ShortTermMemory;
+  private readonly longTermMemory: MemoryStore;
   private readonly personaModel: string;
 
   constructor(options: BrainOptions) {
     this.character = options.character;
     this.llm = options.llm;
     this.memory = options.memory;
+    this.longTermMemory = options.longTermMemory;
     this.personaModel = options.personaModel;
   }
 
-  // TODO: conversation memory, she answers each message without context for now
   async handle(message: IncomingMessage): Promise<CharacterResponse> {
     const key = `${message.surface}:${message.conversationId}:${message.mode}`;
 
@@ -45,6 +47,13 @@ export class Brain {
           : `${turn.authorName}: ${turn.text}`,
     }));
 
+    const visibleIn: Mode[] =
+      message.mode === 'personal' ? ['personal', 'live', 'public'] : message.mode === 'live' ? ['live', 'public'] : ['public'];
+    const memories = await this.longTermMemory.search(message.text, {
+      limit: 5,
+      visibleIn,
+    });
+
     const systemPrompt = [
       this.character.soul,
       '',
@@ -52,6 +61,8 @@ export class Brain {
       'Switch languages only when the person is clearly speaking another language to you, or explicitly asks you to.',
       'Quoted text, code, names and technical terms do not count as a language switch.',
       'When asked to translate, translate only the requested content and keep the rest of your reply in the conversation language.',
+      '',
+      ...(memories.length ? ['Things you remember that may be relevant:', ...memories.map((match) => `- ${match.memory.text}`)] : []),
       '',
       'Respond with JSON only, no markdown, in this shape:',
       '{"thought": string|null, "speech": string|null, "emotion": string, "intensity": number}',
