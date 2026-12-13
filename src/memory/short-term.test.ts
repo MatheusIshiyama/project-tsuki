@@ -25,7 +25,7 @@ describe('ShortTermMemory', () => {
   });
 
   it('clearByPrefix removes a channel and its threads, nothing else', () => {
-    const turn = { role: 'user' as const, authorName: 'Bravan', text: 'oi', at: new Date() };
+    const turn = { role: 'user' as const, authorName: 'Bravan', text: 'hello', at: new Date() };
 
     memory.remember('discord:111:personal', turn);
     memory.remember('discord:111/222:personal', turn);
@@ -45,7 +45,7 @@ describe('ShortTermMemory', () => {
     memory.remember('discord:111:personal', {
       role: 'user',
       authorName: 'Bravan',
-      text: 'oi',
+      text: 'hello',
       at: new Date(Date.now() - 120_000),
     });
 
