@@ -94,7 +94,7 @@ describe('OpenAISTTProvider', () => {
     expect(update.session.audio.input.transcription.languages).toEqual(['pt']);
     expect(update.session.audio.input.turn_detection.type).toBe('server_vad');
     expect(update.session.audio.input.turn_detection.threshold).toBe(0.25);
-    expect(update.session.audio.input.turn_detection.silence_duration_ms).toBe(700);
+    expect(update.session.audio.input.turn_detection.silence_duration_ms).toBe(1_500);
     expect(update.session.audio.input.noise_reduction.type).toBe('far_field');
     expect(update.session.audio.input.transcription.prompt).toBe('Tsuki, Bravan');
     expect(update.session.audio.input.transcription.keywords).toEqual(['Tsuki', 'Bravan']);

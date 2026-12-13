@@ -52,6 +52,7 @@ export class DiscordSurface implements Surface {
       characterName: options.characterName,
       language: options.language,
       stt: options.stt,
+      judge: options.judge,
     });
 
     this.client = new Client(DISCORD_CLIENT_OPTIONS);
@@ -59,7 +60,6 @@ export class DiscordSurface implements Surface {
 
   async start(handler: MessageHandler): Promise<void> {
     this.voice.setHandler(handler);
-
     const context: DiscordContext = {
       client: this.client,
       ownerId: this.options.ownerId,

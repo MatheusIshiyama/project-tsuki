@@ -3,10 +3,17 @@ import { opus } from 'prism-media';
 
 import { logger } from '@/core/logger';
 import { DISCORD_CHANNELS, DISCORD_SAMPLE_RATE } from '@/providers/speech-to-text/audio';
+import { VoiceUtteranceAggregator } from '@/surfaces/discord/voice/aggregator';
+import { VOICE_AGGREGATION } from '@/surfaces/discord/voice/config';
 
 import type { IncomingMessage } from '@/core/types';
-import type { STTUtterance } from '@/providers/speech-to-text/types';
-import type { ActiveVoiceSession, DiscordVoiceOptions, VoiceJoinRequest, VoiceJoinResult } from '@/surfaces/discord/voice/types';
+import type {
+  ActiveVoiceSession,
+  AggregatedUtterance,
+  DiscordVoiceOptions,
+  VoiceJoinRequest,
+  VoiceJoinResult,
+} from '@/surfaces/discord/voice/types';
 import type { MessageHandler } from '@/surfaces/types';
 
 // ? She listens, streaming first. Owner audio flows continuously into
@@ -83,7 +90,13 @@ export class DiscordVoice {
         language: this.options.language,
         prompt: `${this.options.characterName}, ${request.ownerDisplayName}`,
         onUtterance: (utterance) => {
-          session.queue = session.queue.then(() => this.process(session, utterance));
+          logger.info(`Heard: ${utterance.text}`, { tag: 'voice' });
+
+          void session.textChannel.sendTyping().catch(() => undefined);
+          session.aggregator.add(utterance);
+        },
+        onPartial: () => {
+          session.aggregator.notePartial();
         },
         onError: (error) => {
           logger.warn(`STT session error: ${error.message}`, { tag: 'voice' });
@@ -99,6 +112,13 @@ export class DiscordVoice {
         sttSession,
         opusStream: null,
         decoder: null,
+        aggregator: new VoiceUtteranceAggregator({
+          ...VOICE_AGGREGATION,
+          judge: this.options.judge,
+          onFlush: (aggregated): void => {
+            session.queue = session.queue.then(() => this.process(session, aggregated));
+          },
+        }),
         queue: Promise.resolve(),
       };
     } catch (error) {
@@ -158,6 +178,9 @@ export class DiscordVoice {
 
     this.sessions.delete(guildId);
 
+    // ? Flush pending speech before closing: what he already said gets
+    // ? its answer in text even as she leaves the channel.
+    session.aggregator.flush();
     session.opusStream?.destroy();
     session.decoder?.destroy();
 
@@ -199,7 +222,7 @@ export class DiscordVoice {
     });
   }
 
-  private async process(session: ActiveVoiceSession, utterance: STTUtterance): Promise<void> {
+  private async process(session: ActiveVoiceSession, utterance: AggregatedUtterance): Promise<void> {
     const handler = this.handler;
 
     if (!handler) return;
@@ -208,7 +231,7 @@ export class DiscordVoice {
       const usage = utterance.usageSeconds !== undefined ? `, ${utterance.usageSeconds.toFixed(1)}s billed` : '';
       const latency = utterance.latencyMs !== undefined ? ` in ${utterance.latencyMs}ms` : '';
 
-      logger.info(`Transcribed${latency}${usage}: ${utterance.text}`, { tag: 'voice' });
+      logger.info(`Transcribed${latency}${usage}, ${utterance.parts} part(s): ${utterance.text}`, { tag: 'voice' });
 
       const incoming: IncomingMessage = {
         surface: 'discord',

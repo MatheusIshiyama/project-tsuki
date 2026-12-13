@@ -1,4 +1,5 @@
-import type { STTProvider, STTSession } from '@/providers/speech-to-text/types';
+import type { LLMProvider } from '@/providers/llm/types';
+import type { STTProvider, STTSession, STTUtterance } from '@/providers/speech-to-text/types';
 import type { MessageHandler } from '@/surfaces/types';
 import type { AudioReceiveStream, VoiceConnection } from '@discordjs/voice';
 import type { Guild, TextChannel, VoiceChannel } from 'discord.js';
@@ -12,6 +13,10 @@ export interface DiscordVoiceOptions {
   // ? Null when no STT key is configured. Joining then refuses with a
   // ? clear message instead of joining deaf.
   stt: STTProvider | null;
+
+  // ? Endpoint judge for multi-message aggregation. Null disables the
+  // ? judge; aggregation then flushes on the quiet timer alone.
+  judge: EndpointJudge | null;
 }
 
 export interface VoiceJoinRequest {
@@ -40,6 +45,7 @@ export interface ActiveVoiceSession extends VoiceSession {
   sttSession: STTSession;
   opusStream: AudioReceiveStream | null;
   decoder: opus.Decoder | null;
+  aggregator: UtteranceAggregator;
   queue: Promise<void>;
 }
 
@@ -80,4 +86,57 @@ export interface VoiceFollowInput {
   voiceChannel: VoiceChannel | null;
   ownerDisplayName: string;
   source: VoiceFollowSource;
+}
+
+// ? Several finished utterances spoken as one thought, joined into the
+// ? single message the brain answers. Usage seconds are summed across
+// ? the parts; latency is the last part, the one that closed the turn.
+export interface AggregatedUtterance {
+  text: string;
+  parts: number;
+  latencyMs?: number;
+  usageSeconds?: number;
+}
+
+export type AggregatedUtteranceHandler = (aggregated: AggregatedUtterance) => void;
+
+// ? Injectable clock and timers, so aggregation timing is testable
+// ? without waiting real seconds.
+// ? Scheduling returns its own cancel function, so no timer handle type
+// ? leaks into the contract.
+export type AggregatorSchedule = (callback: () => void, delayMs: number) => () => void;
+export type AggregatorNow = () => number;
+
+export interface UtteranceAggregatorOptions {
+  quietWindowMs: number;
+  incompleteWaitMs: number;
+  maxWaitMs: number;
+  maxJudgeCalls: number;
+  judge?: EndpointJudge | null;
+  onFlush: AggregatedUtteranceHandler;
+  schedule?: AggregatorSchedule;
+  now?: AggregatorNow;
+}
+
+// ? Decides whether accumulated speech is a finished thought. True
+// ? flushes now, false waits for more. Throwing means the judge could
+// ? not decide; the aggregator falls back to the timer.
+export type EndpointJudge = (text: string) => Promise<boolean>;
+
+export interface EndpointJudgeOptions {
+  llm: Pick<LLMProvider, 'complete'>;
+  model: string;
+  language: string;
+}
+
+export interface UtteranceAggregator {
+  readonly pendingParts: number;
+
+  add(utterance: STTUtterance): void;
+
+  notePartial(): void;
+
+  flush(): void;
+
+  discard(): void;
 }

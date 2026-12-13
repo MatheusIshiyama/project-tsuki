@@ -18,7 +18,7 @@ const OPENAI_REALTIME_URL = 'wss://api.openai.com/v1/realtime?intent=transcripti
 const DEFAULT_MODEL = 'gpt-transcribe';
 
 const SILENCE_CHUNK_MS = 100;
-const SILENCE_TAIL_MS = 1_200;
+const SILENCE_TAIL_MS = 2_100;
 const PING_MS = 20_000;
 const SESSION_ROTATE_MS = 55 * 60 * 1000;
 const MAX_BACKOFF_MS = 30_000;
@@ -200,7 +200,7 @@ class OpenAISession implements STTSession {
                 type: 'server_vad',
                 threshold: 0.25,
                 prefix_padding_ms: 300,
-                silence_duration_ms: 700,
+                silence_duration_ms: 1_500,
               },
             },
           },

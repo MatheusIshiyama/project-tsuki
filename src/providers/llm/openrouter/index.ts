@@ -34,6 +34,7 @@ export class OpenRouterProvider implements LLMProvider {
           messages,
           temperature: options.temperature,
           max_tokens: options.maxTokens,
+          ...(options.reasoningEffort ? { reasoning: { effort: options.reasoningEffort } } : {}),
         }),
       });
     } catch (error) {

@@ -7,6 +7,10 @@ export interface CompleteOptions {
   model: string;
   temperature?: number;
   maxTokens?: number;
+
+  // ? Thinking models default to high effort, which is wrong for
+  // ? latency-sensitive calls like the voice endpoint judge.
+  reasoningEffort?: 'none' | 'low' | 'medium' | 'high';
 }
 
 export interface CompletionResult {

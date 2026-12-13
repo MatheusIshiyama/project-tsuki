@@ -19,6 +19,7 @@ import { OpenRouterProvider } from '@/providers/llm/openrouter';
 import { LocalRerankerProvider } from '@/providers/reranker/local';
 import { OpenAISTTProvider } from '@/providers/speech-to-text/openai';
 import { DiscordSurface } from '@/surfaces/discord';
+import { createEndpointJudge } from '@/surfaces/discord/voice/judge';
 
 import type { ReflectionReport } from '@/memory/reflection/types';
 
@@ -87,6 +88,11 @@ async function bootstrap(): Promise<void> {
     characterName: character.name,
     language: character.language,
     stt: env.OPENAI_API_KEY ? new OpenAISTTProvider({ apiKey: env.OPENAI_API_KEY, model: env.OPENAI_STT_MODEL }) : null,
+    judge: createEndpointJudge({
+      llm,
+      model: env.LLM_MEMORY_MODEL || env.LLM_PERSONA_MODEL,
+      language: character.language,
+    }),
     autoJoinVoice: env.VOICE_AUTO_JOIN,
     channelConfigs: new ChannelConfigRepository(database.db),
     workspaces: new WorkspaceRepository(database.db),
