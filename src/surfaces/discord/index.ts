@@ -30,6 +30,21 @@ export class DiscordSurface implements Surface {
       this.configs.set(config.channelId, config);
     }
 
+    // ? Nothing reads the workspace for behavior yet. This line is the proof
+    // ? she wakes up knowing where home is, and what the tools step builds on.
+    const workspaces = options.workspaces.list(this.name);
+
+    if (workspaces.length === 0) {
+      logger.info('No workspace registered yet', { tag: 'discord' });
+    }
+
+    for (const workspace of workspaces) {
+      logger.info(
+        `Workspace loaded: guild ${workspace.guildId}, main ${workspace.mainChannelId}, topics ${workspace.topicsChannelId ?? 'not set'}, audit ${workspace.auditChannelId ?? 'not set'}`,
+        { tag: 'discord' },
+      );
+    }
+
     this.client = new Client(DISCORD_CLIENT_OPTIONS);
   }
 
@@ -39,6 +54,7 @@ export class DiscordSurface implements Surface {
       ownerId: this.options.ownerId,
       characterName: this.options.characterName,
       channelConfigs: this.options.channelConfigs,
+      workspaces: this.options.workspaces,
       configs: this.configs,
       cooldowns: new Map(),
       handler,

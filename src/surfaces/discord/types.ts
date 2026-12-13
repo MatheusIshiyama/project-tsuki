@@ -1,6 +1,7 @@
 import type { Mode } from '@/core/types';
 import type { ChannelConfigRepository } from '@/database/channel-configs';
 import type { ChannelConfig } from '@/database/types';
+import type { WorkspaceRepository } from '@/database/workspaces';
 import type { ReflectionReport } from '@/memory/reflection/types';
 import type { MessageHandler } from '@/surfaces/types';
 import type { ChatInputCommandInteraction, Client, SlashCommandBuilder, SlashCommandSubcommandBuilder } from 'discord.js';
@@ -14,6 +15,7 @@ export interface DiscordSurfaceOptions {
   token: string;
   characterName: string;
   channelConfigs: ChannelConfigRepository;
+  workspaces: WorkspaceRepository;
   onChannelModeChange: ChannelModeChangeHandler;
   onReflectRequest: ReflectRequestHandler;
 }
@@ -23,6 +25,7 @@ export interface DiscordContext {
   ownerId: string;
   characterName: string;
   channelConfigs: ChannelConfigRepository;
+  workspaces: WorkspaceRepository;
   configs: Map<string, ChannelConfig>;
   cooldowns: Map<string, number>;
   handler: MessageHandler;

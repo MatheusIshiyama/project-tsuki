@@ -7,6 +7,7 @@ import { loadCharacter } from '@/core/character';
 import { logger } from '@/core/logger';
 import { openDatabase } from '@/database';
 import { ChannelConfigRepository } from '@/database/channel-configs';
+import { WorkspaceRepository } from '@/database/workspaces';
 import { MemoryExtractor } from '@/memory/extraction';
 import { LanceMemoryStore } from '@/memory/long-term';
 import { MemoryReflector } from '@/memory/reflection';
@@ -83,6 +84,7 @@ async function bootstrap(): Promise<void> {
     token: env.DISCORD_TOKEN,
     characterName: character.name,
     channelConfigs: new ChannelConfigRepository(database.db),
+    workspaces: new WorkspaceRepository(database.db),
     onChannelModeChange: (channelId): void => {
       memory.clearByPrefix(`discord:${channelId}:`);
       memory.clearByPrefix(`discord:${channelId}/`);
