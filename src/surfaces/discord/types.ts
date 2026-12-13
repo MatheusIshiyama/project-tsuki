@@ -1,8 +1,11 @@
 import type { Mode } from '@/core/types';
 import type { ChannelConfigRepository } from '@/database/channel-configs';
 import type { ChannelConfig } from '@/database/types';
+import type { VoiceChannelRepository } from '@/database/voice-channels';
 import type { WorkspaceRepository } from '@/database/workspaces';
 import type { ReflectionReport } from '@/memory/reflection/types';
+import type { STTProvider } from '@/providers/speech-to-text/types';
+import type { DiscordVoice } from '@/surfaces/discord/voice';
 import type { MessageHandler } from '@/surfaces/types';
 import type { ChatInputCommandInteraction, Client, SlashCommandBuilder, SlashCommandSubcommandBuilder } from 'discord.js';
 
@@ -14,8 +17,12 @@ export interface DiscordSurfaceOptions {
   ownerId: string;
   token: string;
   characterName: string;
+  language: string;
+  stt: STTProvider | null;
+  autoJoinVoice: boolean;
   channelConfigs: ChannelConfigRepository;
   workspaces: WorkspaceRepository;
+  voiceChannels: VoiceChannelRepository;
   onChannelModeChange: ChannelModeChangeHandler;
   onReflectRequest: ReflectRequestHandler;
 }
@@ -26,8 +33,11 @@ export interface DiscordContext {
   characterName: string;
   channelConfigs: ChannelConfigRepository;
   workspaces: WorkspaceRepository;
+  voiceChannels: VoiceChannelRepository;
   configs: Map<string, ChannelConfig>;
   cooldowns: Map<string, number>;
+  autoJoinVoice: boolean;
+  voice: DiscordVoice;
   handler: MessageHandler;
   onChannelModeChange: ChannelModeChangeHandler;
   onReflectRequest: ReflectRequestHandler;

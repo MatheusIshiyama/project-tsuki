@@ -3,6 +3,7 @@ import { MessageFlags, PermissionFlagsBits, SlashCommandBuilder } from 'discord.
 import { configChannelSubcommand } from '@/surfaces/discord/commands/config/channel';
 import { configReflectSubcommand } from '@/surfaces/discord/commands/config/reflect';
 import { configShowSubcommand } from '@/surfaces/discord/commands/config/show';
+import { configVoiceSubcommand } from '@/surfaces/discord/commands/config/voice';
 import { configWorkspaceSubcommand } from '@/surfaces/discord/commands/config/workspace';
 
 import type { DiscordCommand, DiscordSubcommand } from '@/surfaces/discord/types';
@@ -12,6 +13,7 @@ const subcommands: DiscordSubcommand[] = [
   configShowSubcommand,
   configReflectSubcommand,
   configWorkspaceSubcommand,
+  configVoiceSubcommand,
 ];
 
 const data = new SlashCommandBuilder()
@@ -32,7 +34,7 @@ export const configCommand: DiscordCommand = {
     }
 
     // ? reflect is about memory, not this channel, so it also works in DM.
-    // ? channel, show and workspace only make sense inside a server.
+    // ? channel, show, workspace and voice only make sense inside a server.
     if (!interaction.guildId && interaction.options.getSubcommand() !== 'reflect') {
       await interaction.reply({
         content: 'DMs are always personal. Run this in a server channel.',

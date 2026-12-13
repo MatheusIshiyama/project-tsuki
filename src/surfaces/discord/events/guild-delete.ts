@@ -8,6 +8,7 @@ export const guildDeleteEvent: DiscordEvent = {
   register(context) {
     context.client.on(Events.GuildDelete, (guild) => {
       context.channelConfigs.removeGuild('discord', guild.id);
+      context.voiceChannels.removeGuild('discord', guild.id);
 
       for (const [channelId, config] of context.configs) {
         if (config.guildId === guild.id) context.configs.delete(channelId);

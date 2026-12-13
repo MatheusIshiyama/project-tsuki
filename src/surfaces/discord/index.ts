@@ -4,6 +4,7 @@ import { logger } from '@/core/logger';
 import { DISCORD_COMMANDS } from '@/surfaces/discord/commands';
 import { DISCORD_CLIENT_OPTIONS } from '@/surfaces/discord/config';
 import { DISCORD_EVENTS } from '@/surfaces/discord/events';
+import { DiscordVoice } from '@/surfaces/discord/voice';
 
 import type { ChannelConfig } from '@/database/types';
 import type { DiscordContext, DiscordSurfaceOptions } from '@/surfaces/discord/types';
@@ -13,7 +14,7 @@ export class DiscordSurface implements Surface {
   readonly name = 'discord';
 
   readonly capabilities: SurfaceCapabilities = {
-    voiceIn: false,
+    voiceIn: true,
     voiceOut: false,
     textIn: true,
     textOut: true,
@@ -22,6 +23,7 @@ export class DiscordSurface implements Surface {
   private readonly client: Client;
   private readonly options: DiscordSurfaceOptions;
   private readonly configs = new Map<string, ChannelConfig>();
+  private readonly voice: DiscordVoice;
 
   constructor(options: DiscordSurfaceOptions) {
     this.options = options;
@@ -45,18 +47,30 @@ export class DiscordSurface implements Surface {
       );
     }
 
+    this.voice = new DiscordVoice({
+      ownerId: options.ownerId,
+      characterName: options.characterName,
+      language: options.language,
+      stt: options.stt,
+    });
+
     this.client = new Client(DISCORD_CLIENT_OPTIONS);
   }
 
   async start(handler: MessageHandler): Promise<void> {
+    this.voice.setHandler(handler);
+
     const context: DiscordContext = {
       client: this.client,
       ownerId: this.options.ownerId,
       characterName: this.options.characterName,
       channelConfigs: this.options.channelConfigs,
       workspaces: this.options.workspaces,
+      voiceChannels: this.options.voiceChannels,
       configs: this.configs,
       cooldowns: new Map(),
+      autoJoinVoice: this.options.autoJoinVoice,
+      voice: this.voice,
       handler,
       onChannelModeChange: this.options.onChannelModeChange,
       onReflectRequest: this.options.onReflectRequest,
@@ -72,6 +86,8 @@ export class DiscordSurface implements Surface {
   }
 
   async stop(): Promise<void> {
+    this.voice.stopAll();
+
     await this.client.destroy();
   }
 }

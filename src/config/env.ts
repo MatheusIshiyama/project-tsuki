@@ -12,9 +12,17 @@ const envSchema = z.object({
   LLM_PERSONA_MODEL: z.string().min(1),
   LLM_MEMORY_MODEL: z.string().optional(),
 
+  // ? Speech-to-text provider
+  OPENAI_API_KEY: z.string().optional(),
+  OPENAI_STT_MODEL: z.string().min(1).default('gpt-transcribe'),
+
   // ? Discord surface
   DISCORD_OWNER_ID: z.string().min(1),
   DISCORD_TOKEN: z.string().min(1),
+  VOICE_AUTO_JOIN: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((value) => value === 'true'),
 });
 
 export type Env = z.infer<typeof envSchema>;

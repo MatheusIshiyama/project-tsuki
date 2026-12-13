@@ -15,6 +15,13 @@
       "when": 1797139043803,
       "tag": "0001_create-workspaces",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797189605635,
+      "tag": "0002_create-voice-channels",
+      "breakpoints": true
     }
   ]
 }

@@ -7,6 +7,7 @@ import { loadCharacter } from '@/core/character';
 import { logger } from '@/core/logger';
 import { openDatabase } from '@/database';
 import { ChannelConfigRepository } from '@/database/channel-configs';
+import { VoiceChannelRepository } from '@/database/voice-channels';
 import { WorkspaceRepository } from '@/database/workspaces';
 import { MemoryExtractor } from '@/memory/extraction';
 import { LanceMemoryStore } from '@/memory/long-term';
@@ -16,6 +17,7 @@ import { LocalEmbeddingProvider } from '@/providers/embedding/local';
 import { LLMRouter } from '@/providers/llm';
 import { OpenRouterProvider } from '@/providers/llm/openrouter';
 import { LocalRerankerProvider } from '@/providers/reranker/local';
+import { OpenAISTTProvider } from '@/providers/speech-to-text/openai';
 import { DiscordSurface } from '@/surfaces/discord';
 
 import type { ReflectionReport } from '@/memory/reflection/types';
@@ -83,8 +85,12 @@ async function bootstrap(): Promise<void> {
     ownerId: env.DISCORD_OWNER_ID,
     token: env.DISCORD_TOKEN,
     characterName: character.name,
+    language: character.language,
+    stt: env.OPENAI_API_KEY ? new OpenAISTTProvider({ apiKey: env.OPENAI_API_KEY, model: env.OPENAI_STT_MODEL }) : null,
+    autoJoinVoice: env.VOICE_AUTO_JOIN,
     channelConfigs: new ChannelConfigRepository(database.db),
     workspaces: new WorkspaceRepository(database.db),
+    voiceChannels: new VoiceChannelRepository(database.db),
     onChannelModeChange: (channelId): void => {
       memory.clearByPrefix(`discord:${channelId}:`);
       memory.clearByPrefix(`discord:${channelId}/`);

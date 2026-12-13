@@ -101,3 +101,19 @@ export interface SetWorkspaceThread {
   status?: WorkspaceStatus;
   summary?: string | null;
 }
+
+export interface VoiceChannelRegistration {
+  surface: string;
+  guildId: string;
+  voiceChannelId: string;
+  textChannelId: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SetVoiceChannelRegistration {
+  surface: string;
+  guildId: string;
+  voiceChannelId: string;
+  textChannelId: string;
+}
