@@ -12,18 +12,30 @@ Tsuki is built in small steps, each one committed and working before the next st
 6. Character format and per-character language.
 7. Short-term memory with persistence across restarts.
 8. Long-term memory store and search, with local embeddings and visibility filtering by mode.
+9. Memory extraction: she decides what from a conversation becomes a long-term memory, with deduplication, updates when facts change, and removal on request.
+10. Reflection: patterns consolidate into weighted tastes and traits, with evidence validated per visibility bucket. Steps 9 and 10 close the complete-memory milestone, version 0.2.0.
+
+Landed between steps, because the boundaries needed them:
+
+- A local reranker between vector search and the prompt, so weak matches never reach her.
+- SQLite with Drizzle for structured state, and mode per Discord channel through owner-only `/config` commands. This is the prerequisite for letting anyone else talk to her.
+- Vitest tests on the security boundaries: who may speak in each mode, addressing, cooldown, memory clearing and the database constraints.
+- Workspace pointers in SQLite: main, topics and audit registered for the private workspace, separate from channel modes.
 
 ## Next
 
-9. **Memory extraction.** She decides what from a conversation becomes a long-term memory, with deduplication, updates when facts change, and a relevance threshold so weak matches never reach the prompt.
-10. **Reflection.** She consolidates patterns from memory into tastes and traits with weight. The soul stays the identity anchor, everything learned can evolve.
-11. **Voice loop.** Speech-to-text and text-to-speech on Discord, with barge-in and a kill switch. This unlocks the first test stream and the public announcement.
+- **Embedding upgrade.** Move from the small embedding model to the base one, re-embedding existing memories from their text and recalibrating thresholds with the same test cases, before more memory volume arrives.
+- **Closed beta.** A few acquaintances talk to her in a public-mode channel. Extraction stays owner-only, and the volume calibrates reflection quality.
+
+11. **Voice loop.** Speech-to-text and text-to-speech on Discord, with barge-in and a kill switch. This unlocks the first test stream and the public announcement, expected as version 0.3.0.
 12. **New surfaces.** Twitch as the main stage, Telegram for personal mode, and a public presence between streams with human approval.
 13. **Tools, MCP and orchestration.** An MCP client so configured servers become her tools, sub-agent delegation for real work in personal mode, and the permission model reviewed before anything that writes or spends is switched on.
 14. **Proactivity and continuity.** Scheduled and event-driven wake-ups so she can speak first, an always-on daemon with auto-restart, backups, and a move from a personal machine to a host when it makes sense.
 
 ## Deliberately deferred
 
+- Core memory blocks and hybrid search, until the memory bank has the volume to need them.
+- Autonomous channel creation, until tools and per-mode permissions exist.
 - Docker Compose from a clean clone, once the voice loop works.
 - Avatar expressions through VTube Studio, after the first test stream.
 - Hosted or paid anything. The critical path runs at zero cost: free or local providers, your own machine, no card required.
