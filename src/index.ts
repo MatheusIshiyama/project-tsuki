@@ -9,12 +9,15 @@ import { openDatabase } from '@/database';
 import { ChannelConfigRepository } from '@/database/channel-configs';
 import { MemoryExtractor } from '@/memory/extraction';
 import { LanceMemoryStore } from '@/memory/long-term';
+import { MemoryReflector } from '@/memory/reflection';
 import { ShortTermMemory } from '@/memory/short-term';
 import { LocalEmbeddingProvider } from '@/providers/embedding/local';
 import { LLMRouter } from '@/providers/llm';
 import { OpenRouterProvider } from '@/providers/llm/openrouter';
 import { LocalRerankerProvider } from '@/providers/reranker/local';
 import { DiscordSurface } from '@/surfaces/discord';
+
+import type { ReflectionReport } from '@/memory/reflection/types';
 
 async function bootstrap(): Promise<void> {
   const env = loadEnv();
@@ -56,6 +59,14 @@ async function bootstrap(): Promise<void> {
     characterName: character.name,
   });
 
+  const reflector = new MemoryReflector({
+    llm,
+    store: longTermMemory,
+    model: env.LLM_MEMORY_MODEL || env.LLM_PERSONA_MODEL,
+    characterName: character.name,
+    stateFilePath: join(env.RUNTIME_PATH, 'memory', 'reflection-state.json'),
+  });
+
   const brain = new Brain({
     character,
     llm,
@@ -63,6 +74,7 @@ async function bootstrap(): Promise<void> {
     longTermMemory,
     reranker,
     extractor,
+    reflector,
     personaModel: env.LLM_PERSONA_MODEL,
   });
 
@@ -75,6 +87,7 @@ async function bootstrap(): Promise<void> {
       memory.clearByPrefix(`discord:${channelId}:`);
       memory.clearByPrefix(`discord:${channelId}/`);
     },
+    onReflectRequest: (): Promise<ReflectionReport> => reflector.reflectNow(),
   });
 
   const shutdown = async (): Promise<void> => {

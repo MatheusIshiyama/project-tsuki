@@ -43,6 +43,7 @@ export class DiscordSurface implements Surface {
       cooldowns: new Map(),
       handler,
       onChannelModeChange: this.options.onChannelModeChange,
+      onReflectRequest: this.options.onReflectRequest,
     };
 
     for (const event of DISCORD_EVENTS) event.register(context);

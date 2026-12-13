@@ -4,6 +4,7 @@ import { logger } from '@/core/logger';
 
 import type { Character, CharacterResponse, IncomingMessage, Mode } from '@/core/types';
 import type { MemoryExtractor } from '@/memory/extraction';
+import type { MemoryReflector } from '@/memory/reflection';
 import type { ShortTermMemory } from '@/memory/short-term';
 import type { MemoryMatch, MemoryStore } from '@/memory/types';
 import type { LLMRouter } from '@/providers/llm';
@@ -23,6 +24,7 @@ export interface BrainOptions {
   longTermMemory: MemoryStore;
   reranker: RerankerProvider;
   extractor: MemoryExtractor;
+  reflector: MemoryReflector;
   personaModel: string;
 }
 
@@ -33,6 +35,7 @@ export class Brain {
   private readonly longTermMemory: MemoryStore;
   private readonly reranker: RerankerProvider;
   private readonly extractor: MemoryExtractor;
+  private readonly reflector: MemoryReflector;
   private readonly personaModel: string;
 
   constructor(options: BrainOptions) {
@@ -42,6 +45,7 @@ export class Brain {
     this.longTermMemory = options.longTermMemory;
     this.reranker = options.reranker;
     this.extractor = options.extractor;
+    this.reflector = options.reflector;
     this.personaModel = options.personaModel;
   }
 
@@ -179,7 +183,7 @@ export class Brain {
         });
 
         if (message.author.isOwner) {
-          void this.extractor.extract({ message, speech: parsed.speech });
+          void this.learn(message, parsed.speech);
         }
       }
 
@@ -195,5 +199,14 @@ export class Brain {
         intensity: 0.5,
       };
     }
+  }
+
+  // ? Extraction first, then the reflection trigger counts what extraction
+  // ? just stored. Both swallow their own failures, so learning never
+  // ? breaks the conversation.
+  private async learn(message: IncomingMessage, speech: string): Promise<void> {
+    await this.extractor.extract({ message, speech });
+
+    await this.reflector.maybeReflect();
   }
 }

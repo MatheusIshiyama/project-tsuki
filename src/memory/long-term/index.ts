@@ -6,7 +6,15 @@ import { z } from 'zod';
 import { logger } from '@/core/logger';
 
 import type { LanceMemoryStoreOptions } from '@/memory/long-term/types';
-import type { LongTermMemory, MemoryMatch, MemorySearchOptions, MemoryStore, MemoryUpdate, NewMemory } from '@/memory/types';
+import type {
+  LongTermMemory,
+  MemoryListOptions,
+  MemoryMatch,
+  MemorySearchOptions,
+  MemoryStore,
+  MemoryUpdate,
+  NewMemory,
+} from '@/memory/types';
 import type { EmbeddingProvider } from '@/providers/embedding/types';
 import type { Connection, Table } from '@lancedb/lancedb';
 
@@ -24,10 +32,15 @@ const rowSchema = z.object({
   createdAt: z.string(),
   updatedAt: z.string(),
   lastAccessedAt: z.string(),
+});
+
+// ? Vector search rows carry the distance; plain list rows do not.
+const searchRowSchema = rowSchema.extend({
   _distance: z.number(),
 });
 
 type MemoryRow = z.infer<typeof rowSchema>;
+type SearchMemoryRow = z.infer<typeof searchRowSchema>;
 
 export class LanceMemoryStore implements MemoryStore {
   private directoryPath: string;
@@ -99,7 +112,7 @@ export class LanceMemoryStore implements MemoryStore {
       .toArray();
 
     const matches = rows
-      .map((row) => rowSchema.parse(row))
+      .map((row) => searchRowSchema.parse(row))
       .map((row) => ({ memory: this.toMemory(row), similarity: 1 - row._distance, score: this.score(row) }))
       .filter((match) => options.minSimilarity === undefined || match.similarity >= options.minSimilarity)
       .sort((a, b) => b.score - a.score)
@@ -110,6 +123,40 @@ export class LanceMemoryStore implements MemoryStore {
     }
 
     return matches;
+  }
+
+  async list(options: MemoryListOptions = {}): Promise<LongTermMemory[]> {
+    const table = await this.openTable();
+
+    if (!table) return [];
+
+    const conditions: string[] = [];
+
+    if (options.visibility) conditions.push(`visibility = '${options.visibility}'`);
+    if (options.kind) conditions.push(`kind = '${options.kind}'`);
+
+    let query = table
+      .query()
+      .select([
+        'id',
+        'text',
+        'kind',
+        'visibility',
+        'authorId',
+        'importance',
+        'confidence',
+        'accessCount',
+        'createdAt',
+        'updatedAt',
+        'lastAccessedAt',
+      ])
+      .limit(options.limit ?? 10_000);
+
+    if (conditions.length) query = query.where(conditions.join(' AND '));
+
+    const rows = await query.toArray();
+
+    return rows.map((row) => this.toMemory(rowSchema.parse(row))).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
   }
 
   async markAccessed(ids: string[]): Promise<void> {
@@ -165,7 +212,7 @@ export class LanceMemoryStore implements MemoryStore {
     logger.debug(`Memory removed: ${id}`, { tag: 'memory' });
   }
 
-  private score(row: MemoryRow): number {
+  private score(row: SearchMemoryRow): number {
     const similarity = 1 - row._distance;
 
     const recency = this.recency(row.updatedAt);

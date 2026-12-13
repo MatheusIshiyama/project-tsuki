@@ -1,11 +1,12 @@
 import { MessageFlags, PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
 
 import { configChannelSubcommand } from '@/surfaces/discord/commands/config/channel';
+import { configReflectSubcommand } from '@/surfaces/discord/commands/config/reflect';
 import { configShowSubcommand } from '@/surfaces/discord/commands/config/show';
 
 import type { DiscordCommand, DiscordSubcommand } from '@/surfaces/discord/types';
 
-const subcommands: DiscordSubcommand[] = [configChannelSubcommand, configShowSubcommand];
+const subcommands: DiscordSubcommand[] = [configChannelSubcommand, configShowSubcommand, configReflectSubcommand];
 
 const data = new SlashCommandBuilder()
   .setName('config')
@@ -24,7 +25,9 @@ export const configCommand: DiscordCommand = {
       return;
     }
 
-    if (!interaction.guildId) {
+    // ? reflect is about memory, not this channel, so it also works in DM.
+    // ? channel and show only make sense inside a server.
+    if (!interaction.guildId && interaction.options.getSubcommand() !== 'reflect') {
       await interaction.reply({
         content: 'DMs are always personal. Run this in a server channel.',
         flags: MessageFlags.Ephemeral,

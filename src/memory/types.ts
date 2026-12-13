@@ -58,6 +58,12 @@ export interface MemorySearchOptions {
   registerAccess?: boolean;
 }
 
+export interface MemoryListOptions {
+  visibility?: Mode;
+  kind?: MemoryKind;
+  limit?: number;
+}
+
 export interface MemoryMatch {
   memory: LongTermMemory;
   similarity: number;
@@ -67,6 +73,7 @@ export interface MemoryMatch {
 export interface MemoryStore {
   add(memory: NewMemory): Promise<LongTermMemory>;
   search(query: string, options: MemorySearchOptions): Promise<MemoryMatch[]>;
+  list(options?: MemoryListOptions): Promise<LongTermMemory[]>;
   markAccessed(ids: string[]): Promise<void>;
   update(id: string, update: MemoryUpdate): Promise<void>;
   remove(id: string): Promise<void>;

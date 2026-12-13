@@ -1,10 +1,13 @@
 import type { Mode } from '@/core/types';
 import type { ChannelConfigRepository } from '@/database/channel-configs';
 import type { ChannelConfig } from '@/database/types';
+import type { ReflectionReport } from '@/memory/reflection/types';
 import type { MessageHandler } from '@/surfaces/types';
 import type { ChatInputCommandInteraction, Client, SlashCommandBuilder, SlashCommandSubcommandBuilder } from 'discord.js';
 
 export type ChannelModeChangeHandler = (channelId: string) => void;
+
+export type ReflectRequestHandler = () => Promise<ReflectionReport>;
 
 export interface DiscordSurfaceOptions {
   ownerId: string;
@@ -12,6 +15,7 @@ export interface DiscordSurfaceOptions {
   characterName: string;
   channelConfigs: ChannelConfigRepository;
   onChannelModeChange: ChannelModeChangeHandler;
+  onReflectRequest: ReflectRequestHandler;
 }
 
 export interface DiscordContext {
@@ -23,6 +27,7 @@ export interface DiscordContext {
   cooldowns: Map<string, number>;
   handler: MessageHandler;
   onChannelModeChange: ChannelModeChangeHandler;
+  onReflectRequest: ReflectRequestHandler;
 }
 
 export interface DiscordCommandData {
