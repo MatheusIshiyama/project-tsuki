@@ -14,7 +14,8 @@
     "build": "node scripts/build.mjs",
     "start": "node --env-file=.env --enable-source-maps dist/index.js",
     "memory:inspect": "node scripts/inspect-memory.mjs",
-    "db:generate": "drizzle-kit generate"
+    "db:generate": "drizzle-kit generate",
+    "test": "vitest run"
   },
   "dependencies": {
     "@huggingface/transformers": "^4.3.2",
@@ -36,7 +37,8 @@
     "eslint-plugin-security": "^4.2.1",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.75.0"
+    "typescript-eslint": "^8.75.0",
+    "vitest": "^5.1.2"
   },
   "pnpm": {
     "onlyBuiltDependencies": [

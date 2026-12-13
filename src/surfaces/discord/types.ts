@@ -1,3 +1,4 @@
+import type { Mode } from '@/core/types';
 import type { ChannelConfigRepository } from '@/database/channel-configs';
 import type { ChannelConfig } from '@/database/types';
 import type { MessageHandler } from '@/surfaces/types';
@@ -42,4 +43,18 @@ export interface DiscordSubcommand {
 export interface DiscordEvent {
   name: string;
   register: (context: DiscordContext) => void;
+}
+
+export interface MessageAccessInput {
+  mode: Mode | null;
+  isOwner: boolean;
+  isAddressed: boolean;
+  lastMessageAt: number;
+  now: number;
+  cooldownMs: number;
+}
+
+export interface MessageAccessDecision {
+  allowed: boolean;
+  priority: number;
 }

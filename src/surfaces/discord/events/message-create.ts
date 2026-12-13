@@ -2,6 +2,7 @@ import { Events } from 'discord.js';
 
 import { logger } from '@/core/logger';
 import { DISCORD_PUBLIC_COOLDOWN_MS } from '@/surfaces/discord/config';
+import { decideMessageAccess, isAddressedByName } from '@/surfaces/discord/policy';
 
 import type { IncomingMessage, Mode } from '@/core/types';
 import type { DiscordContext, DiscordEvent } from '@/surfaces/discord/types';
@@ -20,9 +21,7 @@ function resolveMode(context: DiscordContext, message: Message): Mode | null {
 function isAddressed(context: DiscordContext, message: Message): boolean {
   if (context.client.user && message.mentions.has(context.client.user, { ignoreEveryone: true, ignoreRoles: true })) return true;
 
-  const name = context.characterName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-  return new RegExp(`\\b${name}\\b`, 'i').test(message.content);
+  return isAddressedByName(context.characterName, message.content);
 }
 
 async function execute(context: DiscordContext, message: Message): Promise<void> {
@@ -30,19 +29,19 @@ async function execute(context: DiscordContext, message: Message): Promise<void>
   const isOwner = message.author.id === context.ownerId;
 
   if (!mode) return;
-  if (mode === 'personal' && !isOwner) return;
 
-  if (mode !== 'personal') {
-    if (!isAddressed(context, message)) return;
+  const decision = decideMessageAccess({
+    mode,
+    isOwner,
+    isAddressed: isAddressed(context, message),
+    lastMessageAt: context.cooldowns.get(message.author.id) ?? 0,
+    now: Date.now(),
+    cooldownMs: DISCORD_PUBLIC_COOLDOWN_MS,
+  });
 
-    if (!isOwner) {
-      const last = context.cooldowns.get(message.author.id) ?? 0;
+  if (!decision.allowed) return;
 
-      if (Date.now() - last < DISCORD_PUBLIC_COOLDOWN_MS) return;
-
-      context.cooldowns.set(message.author.id, Date.now());
-    }
-  }
+  if (mode !== 'personal' && !isOwner) context.cooldowns.set(message.author.id, Date.now());
 
   const incoming: IncomingMessage = {
     surface: 'discord',
@@ -55,7 +54,7 @@ async function execute(context: DiscordContext, message: Message): Promise<void>
       isOwner,
     },
     text: message.content,
-    priority: mode === 'personal' ? 10 : isOwner ? 8 : mode === 'live' ? 5 : 3,
+    priority: decision.priority,
     receivedAt: new Date(),
   };
 
