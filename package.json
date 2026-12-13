@@ -14,6 +14,7 @@
     "build": "node scripts/build.mjs",
     "start": "node --env-file=.env --enable-source-maps dist/index.js",
     "memory:inspect": "node scripts/inspect-memory.mjs",
+    "memory:reembed": "tsx --env-file=.env scripts/reembed-memories.ts",
     "db:generate": "drizzle-kit generate",
     "test": "vitest run"
   },

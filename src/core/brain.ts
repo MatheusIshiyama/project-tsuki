@@ -74,8 +74,12 @@ export class Brain {
     const candidates = await this.longTermMemory.search(searchQuery, {
       limit: 20,
       visibleIn,
-      // ? loose triage only; the reranker decides relevance below
-      minSimilarity: 0.78,
+      // ? Loose triage only, the reranker decides relevance below.
+      // ? Calibrated on e5-base (2026-12-13): relevant memories scored
+      // ? 0.80 to 0.84, irrelevant up to 0.79. The pool stays below both,
+      // ? because the search query carries recent context that can dilute
+      // ? the score, and irrelevant candidates cost only reranker time.
+      minSimilarity: 0.75,
       registerAccess: false,
     });
 
@@ -108,7 +112,10 @@ export class Brain {
       // ! reranker down should not silence her; fall back to the similarity cut
       logger.warn('Reranker failed, falling back to similarity recall', { tag: 'memory', data: error });
 
-      memories = candidates.filter((candidate) => candidate.similarity >= 0.85).slice(0, 5);
+      // ? e5-base calibration (2026-12-13): direct relevant questions
+      // ? scored 0.82 to 0.84, irrelevant up to 0.79. The old e5-small cut
+      // ? of 0.85 would keep nothing at all on this model.
+      memories = candidates.filter((candidate) => candidate.similarity >= 0.81).slice(0, 5);
     }
 
     if (memories.length) {
@@ -206,7 +213,6 @@ export class Brain {
   // ? breaks the conversation.
   private async learn(message: IncomingMessage, speech: string): Promise<void> {
     await this.extractor.extract({ message, speech });
-
     await this.reflector.maybeReflect();
   }
 }

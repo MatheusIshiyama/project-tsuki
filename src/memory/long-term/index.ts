@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 
 import * as lancedb from '@lancedb/lancedb';
-import { z } from 'zod';
 
 import { logger } from '@/core/logger';
+import { MEMORIES_TABLE, MEMORY_COLUMNS, memoryRowSchema, searchMemoryRowSchema, tableVectorDimensions } from '@/memory/long-term/table';
 
-import type { LanceMemoryStoreOptions } from '@/memory/long-term/types';
+import type { LanceMemoryStoreOptions, MemoryRow, SearchMemoryRow } from '@/memory/long-term/types';
 import type {
   LongTermMemory,
   MemoryListOptions,
@@ -17,30 +17,6 @@ import type {
 } from '@/memory/types';
 import type { EmbeddingProvider } from '@/providers/embedding/types';
 import type { Connection, Table } from '@lancedb/lancedb';
-
-const TABLE_NAME = 'memories';
-
-const rowSchema = z.object({
-  id: z.string(),
-  text: z.string(),
-  kind: z.enum(['fact', 'episode', 'preference', 'reflection']),
-  visibility: z.enum(['personal', 'live', 'public']),
-  authorId: z.string(),
-  importance: z.number(),
-  confidence: z.number(),
-  accessCount: z.number(),
-  createdAt: z.string(),
-  updatedAt: z.string(),
-  lastAccessedAt: z.string(),
-});
-
-// ? Vector search rows carry the distance; plain list rows do not.
-const searchRowSchema = rowSchema.extend({
-  _distance: z.number(),
-});
-
-type MemoryRow = z.infer<typeof rowSchema>;
-type SearchMemoryRow = z.infer<typeof searchRowSchema>;
 
 export class LanceMemoryStore implements MemoryStore {
   private directoryPath: string;
@@ -87,7 +63,7 @@ export class LanceMemoryStore implements MemoryStore {
     if (table) {
       await table.add([row]);
     } else {
-      this.table = await (await this.connect()).createTable(TABLE_NAME, [row]);
+      this.table = await (await this.connect()).createTable(MEMORIES_TABLE, [row]);
     }
 
     logger.debug(`Memory stored: ${stored.text}`, { tag: 'memory' });
@@ -112,7 +88,7 @@ export class LanceMemoryStore implements MemoryStore {
       .toArray();
 
     const matches = rows
-      .map((row) => searchRowSchema.parse(row))
+      .map((row) => searchMemoryRowSchema.parse(row))
       .map((row) => ({ memory: this.toMemory(row), similarity: 1 - row._distance, score: this.score(row) }))
       .filter((match) => options.minSimilarity === undefined || match.similarity >= options.minSimilarity)
       .sort((a, b) => b.score - a.score)
@@ -137,26 +113,14 @@ export class LanceMemoryStore implements MemoryStore {
 
     let query = table
       .query()
-      .select([
-        'id',
-        'text',
-        'kind',
-        'visibility',
-        'authorId',
-        'importance',
-        'confidence',
-        'accessCount',
-        'createdAt',
-        'updatedAt',
-        'lastAccessedAt',
-      ])
+      .select(MEMORY_COLUMNS)
       .limit(options.limit ?? 10_000);
 
     if (conditions.length) query = query.where(conditions.join(' AND '));
 
     const rows = await query.toArray();
 
-    return rows.map((row) => this.toMemory(rowSchema.parse(row))).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+    return rows.map((row) => this.toMemory(memoryRowSchema.parse(row))).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
   }
 
   async markAccessed(ids: string[]): Promise<void> {
@@ -255,8 +219,22 @@ export class LanceMemoryStore implements MemoryStore {
     const connection = await this.connect();
 
     for await (const name of connection.listTables()) {
-      if (name === TABLE_NAME) {
-        this.table = await connection.openTable(TABLE_NAME);
+      if (name === MEMORIES_TABLE) {
+        const table = await connection.openTable(MEMORIES_TABLE);
+
+        // ! Fail loud on a dimension mismatch, before any read or write.
+        // ! Searching would error per message, and adding would silently
+        // ! truncate the new vector to the old size and corrupt the memory.
+        const dimensions = await tableVectorDimensions(table);
+
+        if (dimensions !== this.embedding.dimensions) {
+          throw new Error(
+            `Memories table holds ${dimensions} dimension vectors, but the embedding model produces ` +
+              `${this.embedding.dimensions}. Stop the bot and run pnpm memory:reembed to re-embed memories from their text.`,
+          );
+        }
+
+        this.table = table;
 
         return this.table;
       }
