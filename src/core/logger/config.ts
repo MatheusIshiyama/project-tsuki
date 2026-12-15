@@ -5,7 +5,7 @@ export const LOGGER_COLORS: LoggerColors = {
   DIM: '\x1b[2m',
   RED: '\x1b[31m',
   GREEN: '\x1b[32m',
-  BLUE: '\x1b[34m',
+  BLUE: '\x1b[38;2;65;105;225m',
   YELLOW: '\x1b[33m',
 };
 
