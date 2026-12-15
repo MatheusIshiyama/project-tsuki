@@ -45,7 +45,7 @@ The first long-term memory search downloads the local embedding and reranker mod
 
 Voice is optional. Text works without it. Listening needs an OpenAI API key for streaming transcription. Speaking runs locally and needs an NVIDIA GPU with CUDA, there is no CPU path.
 
-Set `TTS_PROVIDER=qwen` in `.env`, then start the local service before the bot:
+Set `TTS_PROVIDER=qwen` in `.env` and start the bot. With `QWEN_TTS_AUTOSTART=true`, the default, the engine starts the local service itself when it does not answer health, and stops only the child it spawned on shutdown, so one command runs bot and voice. A service you started manually is left alone. Set `QWEN_TTS_AUTOSTART=false` to keep starting it yourself:
 
 ```bat
 cd services\qwen-tts-faster
@@ -53,7 +53,9 @@ copy .env.example .env
 uv run server.py
 ```
 
-The service starts with no model loaded. The engine configures it at bootstrap from your character folder. Add `voice.mp3` plus `voice.txt` with the exact transcript of the clip to clone her voice. An optional `voice-model/` folder with a merged Base-format fine-tuned checkpoint replaces the stock model she clones on. With no voice files she uses a preset voice, so a fresh clone talks out of the box. Reference clips and checkpoint weights are gitignored and never enter the repository. See [services/qwen-tts-faster/README.md](services/qwen-tts-faster/README.md) for service options.
+The `copy` step is still worth doing once, so service settings like temperature stay set in its own `.env`. If the service restarts after the bot, the next synthesis reconfigures it once automatically instead of failing until a bot restart.
+
+The service starts with no model loaded. The engine configures it in the background at bootstrap from your character folder, so the bot answers in text right away and voice joins when warmup ends. Add `voice.mp3` plus `voice.txt` with the exact transcript of the clip to clone her voice. An optional `voice-model/` folder with a merged Base-format fine-tuned checkpoint replaces the stock model she clones on. With no voice files she uses a preset voice, so a fresh clone talks out of the box. Reference clips and checkpoint weights are gitignored and never enter the repository. See [services/qwen-tts-faster/README.md](services/qwen-tts-faster/README.md) for service options.
 
 ## Documentation
 

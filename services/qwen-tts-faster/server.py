@@ -81,6 +81,7 @@ import gc
 import io
 import json
 import os
+import sys
 import threading
 import time
 
@@ -135,6 +136,102 @@ def load_env_file() -> None:
 
 
 load_env_file()
+
+# ? When the engine spawns this service it passes its own pid.
+# ? Watchers like tsx watch kill the bot without running its
+# ? shutdown, so the service watches the parent itself and exits
+# ? instead of orphaning on the port. A manual start sets no
+# ? parent and is never touched.
+PARENT_PID = int(os.environ.get("TSUKI_PARENT_PID") or 0) or None
+
+# ? The process that spawned the bot, tsx watch under pnpm dev.
+# ? Ctrl+C in cmd can end the batch job and the watcher while
+# ? the bot survives orphaned, its death pipe still open and its
+# ? pid still alive, so neither watchdog above fires. Watching
+# ? the watcher too closes that hole: if it is gone, the dev
+# ? session is over and the voice goes with it.
+WATCH_PID = int(os.environ.get("TSUKI_WATCH_PID") or 0) or None
+
+
+def parent_alive(pid: int) -> bool:
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.windll.kernel32
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+        # PROCESS_QUERY_LIMITED_INFORMATION
+        handle = kernel32.OpenProcess(0x1000, False, pid)
+
+        if not handle:
+            return False
+
+        try:
+            exit_code = wintypes.DWORD()
+
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                return False
+
+            # ? OpenProcess alone is not proof of life: a terminated
+            # ? process object stays openable while any handle to it
+            # ? exists, and the tsx watcher holds one to the bot it
+            # ? spawned. That zombie read as alive forever and the
+            # ? service orphaned on the port. STILL_ACTIVE is the
+            # ? only exit code that means running.
+            return exit_code.value == 259  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+
+    return True
+
+
+def watch_parent() -> None:
+    while True:
+        time.sleep(0.5)
+
+        if PARENT_PID and not parent_alive(PARENT_PID):
+            print("Bot process is gone, voice service shutting down.", flush=True)
+            os._exit(0)
+
+        if WATCH_PID and WATCH_PID != PARENT_PID and not parent_alive(WATCH_PID):
+            print("Watcher process is gone, voice service shutting down.", flush=True)
+            os._exit(0)
+
+
+def watch_stdin() -> None:
+    # ? The engine spawns this service with stdin as a pipe it holds
+    # ? open and never writes to. Bot death closes the write end no
+    # ? matter how the bot died, TerminateProcess included, and the
+    # ? read here returns EOF. No pid, no handle, no zombie state
+    # ? can fake this. A manual start has no parent and never arms
+    # ? either watchdog.
+    try:
+        while sys.stdin.buffer.read(1):
+            pass
+    except (OSError, ValueError):
+        pass
+
+    print("Bot stdin pipe closed, voice service shutting down.", flush=True)
+    os._exit(0)
+
+
+if PARENT_PID:
+    print(
+        f"Watchdogs armed: bot pid {PARENT_PID}, watcher pid {WATCH_PID}, stdin death pipe.",
+        flush=True,
+    )
+    threading.Thread(target=watch_parent, daemon=True).start()
+    threading.Thread(target=watch_stdin, daemon=True).start()
 
 HOST = os.environ.get("QWEN_TTS_HOST", "127.0.0.1")
 PORT = int(os.environ.get("QWEN_TTS_PORT", "8765"))
@@ -402,6 +499,8 @@ def health_body():
         "temperature": TEMPERATURE,
         "top_p": TOP_P,
         "implementation": "faster-qwen3-tts",
+        "parent_pid": PARENT_PID,
+        "watch_pid": WATCH_PID,
     }
 
 

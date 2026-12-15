@@ -20,6 +20,15 @@ const envSchema = z.object({
   TTS_PROVIDER: z.enum(['', 'qwen']).default(''),
   QWEN_TTS_URL: z.string().min(1).default('http://127.0.0.1:8765'),
 
+  // ? When true and the service does not answer health, the engine
+  // ? starts it with uv run server.py and stops it on shutdown, so
+  // ? one command runs bot and voice. False keeps the manual start.
+  QWEN_TTS_AUTOSTART: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((value) => value === 'true'),
+  QWEN_TTS_SERVICE_PATH: z.string().min(1).default('services/qwen-tts-faster'),
+
   // ? Discord surface
   DISCORD_OWNER_ID: z.string().min(1),
   DISCORD_TOKEN: z.string().min(1),

@@ -170,4 +170,38 @@ describe('SpeechQueue', () => {
     expect(stopped).toBe(true);
     expect(played).toEqual([]);
   });
+
+  it('resolves stage timings when playback starts', async () => {
+    const queue = new SpeechQueue({
+      tts: fakeTts(),
+      language: 'en',
+      play: async (): Promise<void> => undefined,
+      stopPlayback: (): void => undefined,
+    });
+
+    const timing = await queue.speak('A short reply to time.');
+
+    expect(timing?.synthesizeMs).toBe(1);
+    expect(timing?.prepareMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it('resolves null when synthesis fails', async () => {
+    const tts = fakeTts();
+    const queue = new SpeechQueue({
+      tts: {
+        ...tts,
+        synthesize: async (): Promise<SynthesizedAudio> => {
+          throw new Error('service down');
+        },
+      },
+      language: 'en',
+      play: async (): Promise<void> => undefined,
+      stopPlayback: (): void => undefined,
+    });
+
+    await expect(queue.speak('This one fails to synthesize.')).resolves.toEqual({
+      prepareMs: expect.any(Number),
+      synthesizeMs: null,
+    });
+  });
 });

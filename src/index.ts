@@ -19,6 +19,7 @@ import { OpenRouterProvider } from '@/providers/llm/openrouter';
 import { LocalRerankerProvider } from '@/providers/reranker/local';
 import { OpenAISTTProvider } from '@/providers/speech-to-text/openai';
 import { QwenTTSProvider } from '@/providers/text-to-speech/qwen';
+import { QwenServiceSupervisor } from '@/providers/text-to-speech/qwen/service';
 import { DiscordSurface } from '@/surfaces/discord';
 import { createEndpointJudge } from '@/surfaces/discord/voice/judge';
 import { createLlmSpeechPreparer } from '@/surfaces/discord/voice/speech-preparer';
@@ -94,13 +95,32 @@ async function bootstrap(): Promise<void> {
 
   const tts = env.TTS_PROVIDER === 'qwen' ? new QwenTTSProvider({ baseUrl: env.QWEN_TTS_URL }) : null;
 
-  // ? The service loads no model until configured here, so the
-  // ? character decides: voice.mp3 and voice.txt in her folder clone
-  // ? her voice, a voice-model folder replaces the stock Base model
-  // ? she clones on, and no files mean the default preset voice.
-  // ? First configure may download weights and take minutes. If the
-  // ? service is down she answers in text only, same as before.
-  if (tts?.configure) {
+  // ? One command runs bot and voice: when the service does not
+  // ? answer health, the engine starts it and stops only the child
+  // ? it spawned. A service already running stays untouched.
+  const qwenService = tts
+    ? new QwenServiceSupervisor({
+        servicePath: env.QWEN_TTS_SERVICE_PATH,
+        projectRoot: fileURLToPath(new URL('../', import.meta.url)),
+        autostart: env.QWEN_TTS_AUTOSTART,
+        probe: (): Promise<{ reachable: boolean; parentPid: number | null }> => tts.probeInfo(),
+        log: (message): void => logger.info(message, { tag: 'qwen-tts' }),
+        warn: (message): void => logger.warn(message, { tag: 'qwen-tts' }),
+      })
+    : null;
+
+  // ? Voice warms up in the background: spawning the service and
+  // ? loading her model can take minutes on first configure, and the
+  // ? bot must answer in text long before that. Synthesize waits on
+  // ? the in-flight configure inside the provider, so an early voice
+  // ? turn queues behind warmup instead of racing a 409.
+  let shuttingDown = false;
+
+  const startVoice = async (): Promise<void> => {
+    if (!tts?.configure) return;
+
+    if (qwenService && !(await qwenService.ensureRunning())) return;
+
     try {
       const configured = await tts.configure({ reference: character.voiceReference, modelPath: character.voiceModelPath });
 
@@ -111,11 +131,21 @@ async function bootstrap(): Promise<void> {
         { tag: 'bootstrap' },
       );
     } catch (error) {
+      if (shuttingDown) return;
+
       logger.warn(
-        'TTS_PROVIDER=qwen but the Qwen3-TTS service could not be configured. She replies in text only until it is fixed. Start it with: cd services/qwen-tts-faster and uv run server.py, then restart the bot.',
+        'TTS_PROVIDER=qwen but the Qwen3-TTS service could not be configured. She replies in text only until it is fixed. Check the qwen-tts log lines above, or start it manually with: cd services/qwen-tts-faster and uv run server.py.',
         { tag: 'bootstrap', data: error },
       );
     }
+  };
+
+  if (tts) {
+    logger.info('Voice service starting in the background. Text replies work now, voice joins when warmup ends.', {
+      tag: 'bootstrap',
+    });
+
+    void startVoice();
   }
 
   const discord = new DiscordSurface({
@@ -155,15 +185,36 @@ async function bootstrap(): Promise<void> {
   });
 
   const shutdown = async (): Promise<void> => {
-    await discord.stop();
+    shuttingDown = true;
+
+    logger.info('Shutting down.', { tag: 'bootstrap' });
+
+    // ? Voice first, synchronously: tsx watch kills this process
+    // ? on Ctrl+C before async cleanup finishes, and the service
+    // ? used to orphan on the port because its stop ran last.
+    qwenService?.stopSync();
+
+    // ? Discord gets five seconds, then the process leaves anyway.
+    await Promise.race([discord.stop(), new Promise((resolve) => setTimeout(resolve, 5_000))]);
 
     database.close();
+
+    logger.info('Shutdown complete. Voice service stopped with the bot.', { tag: 'bootstrap' });
 
     process.exit(0);
   };
 
   process.once('SIGINT', () => void shutdown());
   process.once('SIGTERM', () => void shutdown());
+
+  // ? Under tsx watch the bot is a forked child with an IPC
+  // ? channel. Ctrl+C in cmd can end the batch job and the
+  // ? watcher without SIGINT ever reaching this process, leaving
+  // ? the bot orphaned with the voice service still holding the
+  // ? port. The IPC channel closing is the watcher death notice
+  // ? that cannot be swallowed, so it runs the same shutdown.
+  // ? Production has no IPC channel and never arms this.
+  if (process.send) process.once('disconnect', () => void shutdown());
 
   await discord.start((message) => brain.handle(message));
 

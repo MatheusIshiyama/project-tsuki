@@ -17,6 +17,7 @@ import { DISCORD_CHANNELS, DISCORD_SAMPLE_RATE } from '@/providers/speech-to-tex
 import { VoiceUtteranceAggregator } from '@/surfaces/discord/voice/aggregator';
 import { VOICE_AGGREGATION } from '@/surfaces/discord/voice/config';
 import { SpeechQueue } from '@/surfaces/discord/voice/speech-queue';
+import { formatVoiceTurnTiming } from '@/surfaces/discord/voice/timing';
 
 import type { IncomingMessage } from '@/core/types';
 import type {
@@ -276,6 +277,8 @@ export class DiscordVoice {
 
     if (!handler) return;
 
+    const processStartedAt = Date.now();
+
     try {
       const usage = utterance.usageSeconds !== undefined ? `, ${utterance.usageSeconds.toFixed(1)}s billed` : '';
       const latency = utterance.latencyMs !== undefined ? ` in ${utterance.latencyMs}ms` : '';
@@ -298,7 +301,9 @@ export class DiscordVoice {
         receivedAt: new Date(),
       };
 
+      const brainStartedAt = Date.now();
       const response = await handler(incoming);
+      const brainMs = Date.now() - brainStartedAt;
 
       if (response.speech) {
         await session.textChannel.send({
@@ -306,7 +311,27 @@ export class DiscordVoice {
           allowedMentions: { parse: [] },
         });
 
-        session.speech?.speak(response.speech);
+        const speechTiming = session.speech ? await session.speech.speak(response.speech) : null;
+
+        // ? Silence is the fixed VAD window that closed his turn,
+        // ? aggregation includes the judge, and the rest is measured.
+        // ? Total runs to playback start, or to the text reply when
+        // ? she cannot speak.
+        const aggregationMs = utterance.timing?.waitMs ?? 0;
+
+        logger.info(
+          formatVoiceTurnTiming({
+            sttSilenceMs: 1_500,
+            sttMs: utterance.latencyMs ?? null,
+            aggregationMs,
+            judgeMs: utterance.timing?.judgeMs ?? 0,
+            brainMs,
+            prepareMs: speechTiming?.prepareMs ?? null,
+            synthesizeMs: speechTiming?.synthesizeMs ?? null,
+            totalMs: 1_500 + (utterance.latencyMs ?? 0) + aggregationMs + (Date.now() - processStartedAt),
+          }),
+          { tag: 'voice' },
+        );
       }
     } catch (error) {
       logger.error('Failed to process voice utterance', { tag: 'voice', data: error });

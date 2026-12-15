@@ -64,6 +64,16 @@ real environment wins over the file, so a one-off terminal
 override still works. `.env` is gitignored; `.env.example` is the
 committed template.
 
+You usually do not start this service by hand: with
+`TTS_PROVIDER=qwen` and `QWEN_TTS_AUTOSTART=true`, the default in
+the engine `.env`, the engine runs `uv run server.py` here when
+health does not answer, pipes the output into the bot log with a
+`qwen-tts` tag, and stops only the child it spawned on shutdown.
+A service you started manually is never killed by the bot. Set
+`QWEN_TTS_AUTOSTART=false` in the engine `.env` to keep the manual
+start below, and `QWEN_TTS_SERVICE_PATH` if this folder lives
+elsewhere.
+
 uv fetches the right Python (3.11 or 3.12), creates `.venv` here,
 and installs the pinned dependencies, including the CUDA build of
 torch. Model weights download from Hugging Face into the local
@@ -197,8 +207,9 @@ file in this folder (copy `.env.example` to `.env` and edit):
   loaded model and `model_path`.
 - `POST /synthesize` with `{text, language, voice_id}` returns wav
   bytes. One synthesis at a time; parallel requests queue behind
-  a lock. Before configure it answers 409; restart the bot after
-  restarting this service, because configure runs at bot startup.
+  a lock. Before configure it answers 409. If this service
+  restarts after the bot, the engine reconfigures it once on the
+  next synthesis and retries, so no bot restart is needed.
 
 ## Custom checkpoint, for example a local LoRA merge
 

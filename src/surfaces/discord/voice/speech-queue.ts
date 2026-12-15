@@ -2,7 +2,7 @@ import { logger } from '@/core/logger';
 import { chunkSpeech } from '@/surfaces/discord/voice/chunker';
 import { prepareSpeechText } from '@/surfaces/discord/voice/prepare-speech';
 
-import type { SpeechQueueOptions } from '@/surfaces/discord/voice/types';
+import type { SpeechQueueOptions, SpeechTiming } from '@/surfaces/discord/voice/types';
 
 // ? Speaks each reply whole, one synthesis per reply. Sentence
 // ? chunking was removed after the first live test on 2026-12-13:
@@ -22,16 +22,39 @@ export class SpeechQueue {
     this.options = options;
   }
 
-  speak(text: string): void {
+  speak(text: string): Promise<SpeechTiming | null> {
     const generation = this.generation;
+
+    let report: (timing: SpeechTiming | null) => void = () => undefined;
+
+    const started = new Promise<SpeechTiming | null>((resolve) => {
+      let settled = false;
+
+      report = (timing): void => {
+        if (settled) return;
+
+        settled = true;
+        resolve(timing);
+      };
+    });
 
     // ? Preparation runs inside the chain, so replies keep their
     // ? order and stop() during preparation still drops the reply.
-    this.chain = this.chain.then(() => this.prepareAndSpeak(text, generation));
+    // ? The returned promise resolves when playback starts, so the
+    // ? caller can log the turn without waiting for her to finish.
+    this.chain = this.chain.then(() => this.prepareAndSpeak(text, generation, report));
+
+    return started;
   }
 
-  private async prepareAndSpeak(text: string, generation: number): Promise<void> {
-    if (generation !== this.generation) return;
+  private async prepareAndSpeak(text: string, generation: number, report: (timing: SpeechTiming | null) => void): Promise<void> {
+    if (generation !== this.generation) {
+      report(null);
+
+      return;
+    }
+
+    const prepareStartedAt = Date.now();
 
     // ? The text channel keeps the original reply; only the spoken
     // ? copy is cleaned of chat artifacts before synthesis. The
@@ -40,7 +63,11 @@ export class SpeechQueue {
     // ? failure here still falls back to the cleaned text.
     const cleaned = prepareSpeechText(text, { language: this.options.language });
 
-    if (!cleaned) return;
+    if (!cleaned) {
+      report(null);
+
+      return;
+    }
 
     let prepared = cleaned;
 
@@ -52,13 +79,23 @@ export class SpeechQueue {
       }
     }
 
-    if (generation !== this.generation) return;
+    const prepareMs = Date.now() - prepareStartedAt;
+
+    if (generation !== this.generation) {
+      report(null);
+
+      return;
+    }
 
     const chunks = chunkSpeech(prepared);
 
-    if (chunks.length === 0) return;
+    if (chunks.length === 0) {
+      report(null);
 
-    await this.speakChunks(chunks, generation);
+      return;
+    }
+
+    await this.speakChunks(chunks, generation, prepareMs, report);
   }
 
   stop(): void {
@@ -66,30 +103,54 @@ export class SpeechQueue {
     this.options.stopPlayback();
   }
 
-  private async speakChunks(chunks: string[], generation: number): Promise<void> {
-    if (generation !== this.generation) return;
+  private async speakChunks(
+    chunks: string[],
+    generation: number,
+    prepareMs: number,
+    report: (timing: SpeechTiming | null) => void,
+  ): Promise<void> {
+    if (generation !== this.generation) {
+      report(null);
 
-    let nextAudio: Promise<Buffer | null> | null = this.synthesize(chunks[0] ?? '');
+      return;
+    }
+
+    let nextAudio = this.synthesize(chunks[0] ?? '');
+    let reported = false;
 
     for (let index = 0; index < chunks.length; index += 1) {
-      if (generation !== this.generation) return;
+      if (generation !== this.generation) {
+        report(null);
 
-      const audio = await nextAudio;
+        return;
+      }
+
+      const synthesized = await nextAudio;
       const following = chunks[index + 1];
 
-      nextAudio = following ? this.synthesize(following) : null;
+      nextAudio = following ? this.synthesize(following) : Promise.resolve(null);
 
-      if (!audio || generation !== this.generation) continue;
+      if (!synthesized || generation !== this.generation) {
+        if (!reported) report({ prepareMs, synthesizeMs: null });
+
+        reported = true;
+
+        continue;
+      }
+
+      if (!reported) report({ prepareMs, synthesizeMs: synthesized.latencyMs });
+
+      reported = true;
 
       try {
-        await this.options.play(audio);
+        await this.options.play(synthesized.audio);
       } catch (error) {
         logger.warn('Voice playback failed', { tag: 'voice', data: error });
       }
     }
   }
 
-  private async synthesize(text: string): Promise<Buffer | null> {
+  private async synthesize(text: string): Promise<{ audio: Buffer; latencyMs: number } | null> {
     try {
       const result = await this.options.tts.synthesize({
         text,
@@ -99,7 +160,7 @@ export class SpeechQueue {
 
       logger.info(`Synthesized in ${result.latencyMs}ms: ${text}`, { tag: 'voice' });
 
-      return result.audio;
+      return { audio: result.audio, latencyMs: result.latencyMs };
     } catch (error) {
       // ! Speech is a layer over text. A failed chunk skips, the
       // ! written reply already landed in the text channel.

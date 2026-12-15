@@ -26,6 +26,7 @@ const healthSchema = z.object({
   model: z.string().nullable(),
   device: z.string(),
   mode: z.enum(['default', 'clone']).nullable(),
+  parent_pid: z.number().nullable().optional(),
 });
 
 const configureSchema = z.object({
@@ -52,6 +53,16 @@ export class QwenTTSProvider implements TTSProvider {
 
   private readonly options: QwenTTSOptions;
 
+  // ? Last configure the engine asked for, kept so a service that
+  // ? restarted after the bot can be reconfigured on a 409 without
+  // ? restarting the bot too.
+  private lastConfigure: TTSConfigureOptions | null = null;
+
+  // ? Configure runs in the background at boot so the bot is ready
+  // ? before warmup ends. Synthesize waits on this instead of racing
+  // ? an unconfigured service into a 409.
+  private configurePromise: Promise<TTSConfigureResult> | null = null;
+
   constructor(options: QwenTTSOptions) {
     this.options = options;
   }
@@ -70,7 +81,44 @@ export class QwenTTSProvider implements TTSProvider {
     }
   }
 
+  // ? True when the service answers health at all, even while
+  // ? unconfigured or loading. Autostart uses this to decide
+  // ? whether a service already exists; health() means ready.
+  async reachable(): Promise<boolean> {
+    return (await this.probeInfo()).reachable;
+  }
+
+  // ? Reachable plus who owns the service, so autostart can tell a
+  // ? manual service from one whose bot already died.
+  async probeInfo(): Promise<{ reachable: boolean; parentPid: number | null }> {
+    try {
+      const response = await this.request('/health', { method: 'GET' }, 2_000);
+
+      if (!response.ok) return { reachable: false, parentPid: null };
+
+      const parsed = healthSchema.safeParse(await response.json());
+
+      if (!parsed.success) return { reachable: false, parentPid: null };
+
+      return { reachable: true, parentPid: parsed.data.parent_pid ?? null };
+    } catch {
+      return { reachable: false, parentPid: null };
+    }
+  }
+
   async configure(options: TTSConfigureOptions): Promise<TTSConfigureResult> {
+    this.lastConfigure = options;
+
+    if (this.configurePromise) return this.configurePromise;
+
+    this.configurePromise = this.configureOnce(options).finally(() => {
+      this.configurePromise = null;
+    });
+
+    return this.configurePromise;
+  }
+
+  private async configureOnce(options: TTSConfigureOptions): Promise<TTSConfigureResult> {
     let response: Response;
 
     try {
@@ -109,12 +157,32 @@ export class QwenTTSProvider implements TTSProvider {
   }
 
   async synthesize(options: SynthesizeOptions): Promise<SynthesizedAudio> {
+    // ? Voice may still be warming up from a non-blocking boot. Wait
+    // ? for configure instead of synthesizing into a 409. A failed
+    // ? configure falls through to the attempt below, which surfaces
+    // ? the real error or reconfigures on 409 as before.
+    if (this.configurePromise) await this.configurePromise.catch(() => undefined);
+
     const startedAt = Date.now();
 
-    let response: Response;
+    const first = await this.synthesizeOnce(options);
 
+    if (first.status !== 409 || !this.lastConfigure) return this.finishSynthesize(first, startedAt);
+
+    // ? 409 means the service restarted after the bot and lost its
+    // ? configuration. Reconfigure once with the same character
+    // ? voice and retry once. A second 409 surfaces as an error,
+    // ? never a loop.
+    await this.configureOnce(this.lastConfigure);
+
+    const second = await this.synthesizeOnce(options);
+
+    return this.finishSynthesize(second, startedAt);
+  }
+
+  private async synthesizeOnce(options: SynthesizeOptions): Promise<Response> {
     try {
-      response = await this.request('/synthesize', {
+      return await this.request('/synthesize', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -129,7 +197,9 @@ export class QwenTTSProvider implements TTSProvider {
         `Qwen3-TTS service unreachable. Start it with: cd services/qwen-tts-faster and uv run server.py. Cause: ${String(error)}`,
       );
     }
+  }
 
+  private async finishSynthesize(response: Response, startedAt: number): Promise<SynthesizedAudio> {
     if (!response.ok) throw new TTSError('unavailable', `Qwen3-TTS service returned ${response.status}`);
 
     const audio = Buffer.from(await response.arrayBuffer());

@@ -20,6 +20,7 @@ export class VoiceUtteranceAggregator implements UtteranceAggregator {
   private buffer: STTUtterance[] = [];
   private firstBufferedAt = 0;
   private judgeCalls = 0;
+  private judgeMs = 0;
   private generation = 0;
   private cancelTimer: (() => void) | null = null;
 
@@ -39,6 +40,7 @@ export class VoiceUtteranceAggregator implements UtteranceAggregator {
     if (this.buffer.length === 0) {
       this.firstBufferedAt = this.now();
       this.judgeCalls = 0;
+      this.judgeMs = 0;
     }
 
     this.buffer.push({ ...utterance, text });
@@ -65,9 +67,12 @@ export class VoiceUtteranceAggregator implements UtteranceAggregator {
     const parts = this.buffer;
     const last = parts[parts.length - 1];
 
+    const timing = { waitMs: this.now() - this.firstBufferedAt, judgeMs: this.judgeMs };
+
     this.buffer = [];
     this.firstBufferedAt = 0;
     this.judgeCalls = 0;
+    this.judgeMs = 0;
 
     const usageSeconds = parts.reduce((total, part) => (part.usageSeconds === undefined ? total : total + part.usageSeconds), 0);
 
@@ -76,6 +81,7 @@ export class VoiceUtteranceAggregator implements UtteranceAggregator {
       parts: parts.length,
       ...(last?.latencyMs !== undefined ? { latencyMs: last.latencyMs } : {}),
       ...(usageSeconds > 0 ? { usageSeconds } : {}),
+      timing,
     });
   }
 
@@ -86,6 +92,7 @@ export class VoiceUtteranceAggregator implements UtteranceAggregator {
     this.buffer = [];
     this.firstBufferedAt = 0;
     this.judgeCalls = 0;
+    this.judgeMs = 0;
   }
 
   private async evaluate(): Promise<void> {
@@ -112,6 +119,8 @@ export class VoiceUtteranceAggregator implements UtteranceAggregator {
     try {
       complete = await judge(text);
     } catch (error) {
+      this.judgeMs += this.now() - startedAt;
+
       // ! The judge is a refinement, never a gate. On failure the timer
       // ! decides, which here means flushing what we have.
       logger.warn('Endpoint judge failed, flushing on timer fallback', { tag: 'voice', data: error });
@@ -120,6 +129,8 @@ export class VoiceUtteranceAggregator implements UtteranceAggregator {
 
       return;
     }
+
+    this.judgeMs += this.now() - startedAt;
 
     logger.info(`Endpoint judge: ${complete ? 'complete' : 'incomplete'} in ${this.now() - startedAt}ms, ${parts} part(s) buffered`, {
       tag: 'voice',

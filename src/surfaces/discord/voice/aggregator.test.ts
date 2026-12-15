@@ -178,4 +178,14 @@ describe('VoiceUtteranceAggregator', () => {
 
     expect(flushed).toHaveLength(1);
   });
+
+  it('reports aggregation and judge timing on flush', async () => {
+    const { aggregator, flushed, advance, settle } = harness(async () => true);
+
+    aggregator.add({ text: 'Timing matters here.' });
+    advance(900);
+    await settle();
+
+    expect(flushed[0]?.timing).toEqual({ waitMs: 900, judgeMs: 0 });
+  });
 });

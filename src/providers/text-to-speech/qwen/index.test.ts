@@ -119,4 +119,91 @@ describe('QwenTTSProvider', () => {
       kind: 'unavailable',
     });
   });
+
+  it('reconfigures once and retries when synthesize answers 409 after a service restart', async () => {
+    const paths: string[] = [];
+    let synthesizes = 0;
+
+    const fetchFn: QwenFetch = async (url) => {
+      paths.push(url);
+
+      if (url.endsWith('/configure')) {
+        return Response.json({ status: 'ok', model: 'Qwen/Qwen3-TTS-12Hz-1.7B-Base', device: 'cuda', mode: 'clone' });
+      }
+
+      synthesizes += 1;
+
+      if (synthesizes === 1) return new Response('unconfigured', { status: 409 });
+
+      return new Response(Buffer.from('wav-bytes'), { status: 200, headers: { 'content-type': 'audio/wav' } });
+    };
+
+    const provider = new QwenTTSProvider({ baseUrl: 'http://x', fetchFn });
+
+    await provider.configure({
+      reference: { audioPath: '/characters/sample/voice.mp3', transcript: 'Hello, this is my voice.' },
+    });
+
+    const result = await provider.synthesize({ text: 'Hello again.', language: 'en' });
+
+    expect(result.audio.toString()).toBe('wav-bytes');
+    expect(paths.filter((path) => path.endsWith('/configure'))).toHaveLength(2);
+    expect(synthesizes).toBe(2);
+  });
+
+  it('surfaces a second 409 instead of looping', async () => {
+    let synthesizes = 0;
+
+    const fetchFn: QwenFetch = async (url) => {
+      if (url.endsWith('/configure')) {
+        return Response.json({ status: 'ok', model: 'Qwen/Qwen3-TTS-12Hz-1.7B-Base', device: 'cuda', mode: 'clone' });
+      }
+
+      synthesizes += 1;
+
+      return new Response('unconfigured', { status: 409 });
+    };
+
+    const provider = new QwenTTSProvider({ baseUrl: 'http://x', fetchFn });
+
+    await provider.configure({ reference: null });
+
+    await expect(provider.synthesize({ text: 'Hello.', language: 'en' })).rejects.toMatchObject({ kind: 'unavailable' });
+    expect(synthesizes).toBe(2);
+  });
+
+  it('waits for a background configure instead of racing it', async () => {
+    const calls: string[] = [];
+    let releaseConfigure: () => void = () => undefined;
+
+    const fetchFn: QwenFetch = async (url) => {
+      calls.push(url);
+
+      if (url.endsWith('/configure')) {
+        await new Promise<void>((resolve) => {
+          releaseConfigure = resolve;
+        });
+
+        return Response.json({ status: 'ok', model: 'm', device: 'cuda', mode: 'default' });
+      }
+
+      return new Response(Buffer.from('wav'), { status: 200, headers: { 'content-type': 'audio/wav' } });
+    };
+
+    const provider = new QwenTTSProvider({ baseUrl: 'http://x', fetchFn });
+    const configuring = provider.configure({ reference: null });
+    const synthesizing = provider.synthesize({ text: 'Hello.', language: 'en' });
+
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(calls).toEqual(['http://x/configure']);
+
+    releaseConfigure();
+
+    await configuring;
+    await synthesizing;
+
+    expect(calls).toEqual(['http://x/configure', 'http://x/synthesize']);
+  });
 });

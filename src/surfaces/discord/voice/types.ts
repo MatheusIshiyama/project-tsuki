@@ -105,6 +105,36 @@ export interface AggregatedUtterance {
   parts: number;
   latencyMs?: number;
   usageSeconds?: number;
+  timing?: VoiceAggregationTiming;
+}
+
+// ? How long aggregation held the thought before flushing, and how
+// ? much of that was endpoint judge calls. Feeds the per-turn
+// ? latency line, so tuning starts from numbers, not feel.
+export interface VoiceAggregationTiming {
+  waitMs: number;
+  judgeMs: number;
+}
+
+// ? One voice turn, stage by stage, from the silence that closed his
+// ? speech to the moment she starts speaking. Null means the stage
+// ? did not run, for example text only replies.
+export interface VoiceTurnTiming {
+  sttSilenceMs: number;
+  sttMs: number | null;
+  aggregationMs: number;
+  judgeMs: number;
+  brainMs: number;
+  prepareMs: number | null;
+  synthesizeMs: number | null;
+  totalMs: number;
+}
+
+// ? Speech preparation and first chunk synthesis, measured by the
+// ? queue. Resolves when playback starts, not when it ends.
+export interface SpeechTiming {
+  prepareMs: number;
+  synthesizeMs: number | null;
 }
 
 export type AggregatedUtteranceHandler = (aggregated: AggregatedUtterance) => void;
@@ -184,7 +214,9 @@ export interface SpeechQueueOptions {
 }
 
 export interface SpeechQueue {
-  speak(text: string): void;
+  // ? Resolves with stage timings when playback starts, or null when
+  // ? the reply was dropped, empty, or failed to synthesize.
+  speak(text: string): Promise<SpeechTiming | null>;
 
   stop(): void;
 }
