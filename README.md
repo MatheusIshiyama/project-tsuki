@@ -2,7 +2,7 @@
 
 An open-source, self-hostable AI companion engine with a VTuber soul. One character, three modes: your personal assistant in private, your co-host on stream, and a public presence that talks to your community between lives.
 
-> Status: early development, version 0.2.0. The Discord text surface, character format, layered memory with extraction and reflection, mode per channel and workspace pointers are working, with tests on the boundaries that matter. Voice is next on the critical path. Nothing here is ready for production yet.
+> Status: early development, version 0.3.0. The Discord surface, character format, layered memory with extraction and reflection, mode per channel, workspace pointers and the Discord voice loop are working, with tests on the boundaries that matter. She listens and she speaks. Nothing here is ready for production yet.
 
 ## The idea
 
@@ -17,7 +17,8 @@ The long-term goal is a character who is also a real assistant: proactive instea
 ## How it works
 
 - **Surfaces are adapters**: Discord today, Twitch and Telegram on the roadmap. A surface normalizes messages into one internal shape, so the character does not care where she is.
-- **Providers sit behind contracts**: LLM and embedding providers today, speech-to-text and text-to-speech next. Free and local options are the default path, paid providers are opt-in.
+- **Providers sit behind contracts**: LLM, embedding, speech-to-text and text-to-speech today. Free and local options are the default path, paid providers are opt-in.
+- **Voice loop on Discord**: she follows you into voice, transcribes with streaming speech-to-text, aggregates utterances with an endpoint judge so she does not answer mid-thought, and replies in voice through a local Qwen3-TTS service. Text replies always land first, leaving voice stops playback, and without the voice service she answers in text only.
 - **Memory is layered**: short-term conversation memory per surface, conversation and mode, plus long-term memory in an embedded vector store with local embeddings and a local reranker. She extracts what is worth keeping from conversation, and reflection consolidates patterns into tastes and traits with weight. Every long-term memory carries a visibility mode, and search filters by mode before ranking, so private memories cannot leak into a stream.
 - **Mode belongs to the channel**: on Discord the owner sets personal, live or public per channel with `/config`, persisted in SQLite. Unconfigured channels stay silent, threads inherit their parent mode, and a private workspace can be registered with main, topics and audit pointers so she wakes up knowing where home is.
 - **Your character stays yours**: the engine ships with a sample character. Your own persona, voice and show live in local files outside the repository, gitignored by default.
@@ -39,6 +40,20 @@ pnpm dev
 ```
 
 The first long-term memory search downloads the local embedding and reranker models into `runtime/models`, so the first reply can take a while. Once she is online, use `/config channel` to set a channel mode, or `/config workspace` to register your private workspace. Run `pnpm test` for the test suite and `pnpm memory:inspect` to look at what she remembers.
+
+## Voice
+
+Voice is optional. Text works without it. Listening needs an OpenAI API key for streaming transcription. Speaking runs locally and needs an NVIDIA GPU with CUDA, there is no CPU path.
+
+Set `TTS_PROVIDER=qwen` in `.env`, then start the local service before the bot:
+
+```bat
+cd services\qwen-tts-faster
+copy .env.example .env
+uv run server.py
+```
+
+The service starts with no model loaded. The engine configures it at bootstrap from your character folder. Add `voice.mp3` plus `voice.txt` with the exact transcript of the clip to clone her voice. An optional `voice-model/` folder with a merged Base-format fine-tuned checkpoint replaces the stock model she clones on. With no voice files she uses a preset voice, so a fresh clone talks out of the box. Reference clips and checkpoint weights are gitignored and never enter the repository. See [services/qwen-tts-faster/README.md](services/qwen-tts-faster/README.md) for service options.
 
 ## Documentation
 

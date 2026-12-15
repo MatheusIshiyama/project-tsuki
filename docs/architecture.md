@@ -26,17 +26,26 @@ Providers supply capabilities the engine consumes, behind small contracts:
 
 - **LLM**: OpenRouter today, with a router that can fall back between models.
 - **Embedding**: local by default, so long-term memory costs nothing to run. A local reranker judges the candidate pool against the current message before anything reaches the prompt.
-- **Speech-to-text and text-to-speech**: next, pluggable, with free and local options first.
+- **Speech-to-text**: streaming-first session contract. The Discord surface feeds continuous audio, the provider owns turn detection, and finished utterances buffer behind an endpoint judge before they become a normal message, so one thought spoken across several sentences gets one answer.
+- **Text-to-speech**: a `TTSProvider` contract with a Qwen3-TTS HTTP client. The model lives in an optional local Python service, `services/qwen-tts-faster`, installed with uv and served with CUDA graphs. It starts with no model loaded; the engine configures it at bootstrap from the character folder. Without the provider configured, or with the service down, she answers in text only.
 - **Tools**: planned as an MCP client, so any MCP server the owner configures (media generation, database, deployment platform, and so on) becomes available to the character in personal mode, gated by the permission model below.
 
 ## Character
 
-A character is a folder with two files:
+A character is a folder:
 
 - `soul.md`: who she is, how she talks, what she values. Written by the owner, stable, sent whole in the prompt. Keep it lean.
 - `character.json`: structured config such as language, voice and expression mapping, validated at load.
+- `voice.mp3` plus `voice.txt`, optional: a reference clip and its exact transcript. Together they clone her voice on the Base model. Half a pair warns at bootstrap and falls back to the preset voice.
+- `voice-model/`, optional: a merged Base-format fine-tuned checkpoint. When present, she clones on that model instead of the stock one. The reference pair is still required, because inference clones through the reference prompt.
 
 The engine ships a sample character. A real character lives outside the repository, gitignored, so the engine can be open source while the show stays private. Learned tastes and traits do not go in the soul. They live in memory, with weight, and can change over time.
+
+## Voice replies
+
+A spoken reply is prepared before synthesis, because chat text is not spoken text. Deterministic cleanup removes markdown, links, mentions and other artifacts without rewriting words. An optional LLM layer on the memory model then expands abbreviations, numbers and symbols in the character language, since a dictionary per language does not scale. Timeout or failure falls back to the cleaned text, and the text channel always keeps the original.
+
+Replies synthesize whole in one call. Only above 600 characters do they split, into balanced large chunks that pipeline while playing, because short sentence chunks made the clone identity drift. A failed synthesis skips, and leaving voice stops playback and drops pending speech.
 
 ## Memory
 
