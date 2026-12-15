@@ -1,10 +1,22 @@
-import { EndBehaviorType, VoiceConnectionStatus, entersState, joinVoiceChannel } from '@discordjs/voice';
+import { Readable } from 'node:stream';
+
+import {
+  AudioPlayerStatus,
+  EndBehaviorType,
+  StreamType,
+  VoiceConnectionStatus,
+  createAudioPlayer,
+  createAudioResource,
+  entersState,
+  joinVoiceChannel,
+} from '@discordjs/voice';
 import { opus } from 'prism-media';
 
 import { logger } from '@/core/logger';
 import { DISCORD_CHANNELS, DISCORD_SAMPLE_RATE } from '@/providers/speech-to-text/audio';
 import { VoiceUtteranceAggregator } from '@/surfaces/discord/voice/aggregator';
 import { VOICE_AGGREGATION } from '@/surfaces/discord/voice/config';
+import { SpeechQueue } from '@/surfaces/discord/voice/speech-queue';
 
 import type { IncomingMessage } from '@/core/types';
 import type {
@@ -16,10 +28,12 @@ import type {
 } from '@/surfaces/discord/voice/types';
 import type { MessageHandler } from '@/surfaces/types';
 
-// ? She listens, streaming first. Owner audio flows continuously into
-// ? one STT session; the provider owns turn detection and emits finished
-// ? utterances. Answered in text for now, speaking back is step 2, so
-// ? she joins muted.
+// ? She listens and speaks. Owner audio flows continuously into one
+// ? STT session; the provider owns turn detection and emits finished
+// ? utterances. Replies land in text and, when a TTS provider is
+// ? configured, also in voice, synthesized whole so the cloned
+// ? voice holds its identity, splitting only extremely large
+// ? replies. Without TTS she joins muted and answers in text only.
 export class DiscordVoice {
   private readonly options: DiscordVoiceOptions;
   private readonly sessions = new Map<string, ActiveVoiceSession>();
@@ -55,7 +69,7 @@ export class DiscordVoice {
         guildId: request.guild.id,
         adapterCreator: request.guild.voiceAdapterCreator,
         selfDeaf: false,
-        selfMute: true,
+        selfMute: !this.options.tts,
       });
 
       existing.voiceChannelId = request.voiceChannel.id;
@@ -70,7 +84,7 @@ export class DiscordVoice {
       guildId: request.guild.id,
       adapterCreator: request.guild.voiceAdapterCreator,
       selfDeaf: false,
-      selfMute: true,
+      selfMute: !this.options.tts,
     });
 
     try {
@@ -119,8 +133,26 @@ export class DiscordVoice {
             session.queue = session.queue.then(() => this.process(session, aggregated));
           },
         }),
+        speech: null,
         queue: Promise.resolve(),
       };
+
+      if (this.options.tts) {
+        const player = createAudioPlayer();
+
+        connection.subscribe(player);
+
+        session.speech = new SpeechQueue({
+          tts: this.options.tts,
+          language: this.options.language,
+          prepareSpeech: this.options.speechPreparer,
+          voiceId: this.options.voiceId,
+          play: (audio): Promise<void> => this.playAudio(player, audio),
+          stopPlayback: (): void => {
+            player.stop(true);
+          },
+        });
+      }
     } catch (error) {
       connection.destroy();
 
@@ -180,6 +212,7 @@ export class DiscordVoice {
 
     // ? Flush pending speech before closing: what he already said gets
     // ? its answer in text even as she leaves the channel.
+    session.speech?.stop();
     session.aggregator.flush();
     session.opusStream?.destroy();
     session.decoder?.destroy();
@@ -222,6 +255,22 @@ export class DiscordVoice {
     });
   }
 
+  private playAudio(player: ReturnType<typeof createAudioPlayer>, audio: Buffer): Promise<void> {
+    return new Promise((resolve) => {
+      const resource = createAudioResource(Readable.from(audio), { inputType: StreamType.Arbitrary });
+
+      const done = (): void => {
+        player.off(AudioPlayerStatus.Idle, done);
+        player.off('error', done);
+        resolve();
+      };
+
+      player.once(AudioPlayerStatus.Idle, done);
+      player.once('error', done);
+      player.play(resource);
+    });
+  }
+
   private async process(session: ActiveVoiceSession, utterance: AggregatedUtterance): Promise<void> {
     const handler = this.handler;
 
@@ -256,6 +305,8 @@ export class DiscordVoice {
           content: response.speech,
           allowedMentions: { parse: [] },
         });
+
+        session.speech?.speak(response.speech);
       }
     } catch (error) {
       logger.error('Failed to process voice utterance', { tag: 'voice', data: error });

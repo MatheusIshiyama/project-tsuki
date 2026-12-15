@@ -5,8 +5,9 @@ import type { VoiceChannelRepository } from '@/database/voice-channels';
 import type { WorkspaceRepository } from '@/database/workspaces';
 import type { ReflectionReport } from '@/memory/reflection/types';
 import type { STTProvider } from '@/providers/speech-to-text/types';
+import type { TTSProvider } from '@/providers/text-to-speech/types';
 import type { DiscordVoice } from '@/surfaces/discord/voice';
-import type { EndpointJudge } from '@/surfaces/discord/voice/types';
+import type { EndpointJudge, SpeechPreparer } from '@/surfaces/discord/voice/types';
 import type { MessageHandler } from '@/surfaces/types';
 import type { ChatInputCommandInteraction, Client, SlashCommandBuilder, SlashCommandSubcommandBuilder } from 'discord.js';
 
@@ -21,6 +22,9 @@ export interface DiscordSurfaceOptions {
   language: string;
   stt: STTProvider | null;
   judge: EndpointJudge | null;
+  tts: TTSProvider | null;
+  speechPreparer: SpeechPreparer | null;
+  voiceId: string;
   autoJoinVoice: boolean;
   channelConfigs: ChannelConfigRepository;
   workspaces: WorkspaceRepository;

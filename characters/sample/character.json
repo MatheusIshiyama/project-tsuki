@@ -2,9 +2,7 @@
   "name": "Sample",
   "language": "pt-BR",
   "voice": {
-    "provider": "piper",
-    "voiceId": "",
-    "speed": 1.0
+    "voiceId": ""
   },
   "expressions": {
     "neutral": "idle",

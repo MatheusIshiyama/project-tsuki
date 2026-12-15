@@ -14,6 +14,11 @@ dist/
 characters/*.local.*
 characters/private/
 
+# character voice reference and model weights, never commit
+characters/*/voice.mp3
+characters/*/voice.txt
+characters/*/voice-model/
+
 # logs and runtime
 *.log
 logs/
@@ -26,3 +31,7 @@ coverage/
 .idea/
 .DS_Store
 Thumbs.db
+
+# python voice service
+services/*/.venv/
+services/*/__pycache__/

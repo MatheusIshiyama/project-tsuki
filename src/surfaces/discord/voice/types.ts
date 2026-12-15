@@ -1,6 +1,6 @@
 import type { LLMProvider } from '@/providers/llm/types';
 import type { STTProvider, STTSession, STTUtterance } from '@/providers/speech-to-text/types';
-import type { MessageHandler } from '@/surfaces/types';
+import type { TTSProvider } from '@/providers/text-to-speech/types';
 import type { AudioReceiveStream, VoiceConnection } from '@discordjs/voice';
 import type { Guild, TextChannel, VoiceChannel } from 'discord.js';
 import type { opus } from 'prism-media';
@@ -17,6 +17,16 @@ export interface DiscordVoiceOptions {
   // ? Endpoint judge for multi-message aggregation. Null disables the
   // ? judge; aggregation then flushes on the quiet timer alone.
   judge: EndpointJudge | null;
+
+  // ? Null when no TTS provider is configured. She still listens and
+  // ? answers in text, joining muted.
+  tts: TTSProvider | null;
+
+  // ? Optional LLM layer that prepares reply text for spoken
+  // ? delivery in the character language. Null means deterministic
+  // ? generic cleanup only.
+  speechPreparer: SpeechPreparer | null;
+  voiceId: string;
 }
 
 export interface VoiceJoinRequest {
@@ -46,10 +56,9 @@ export interface ActiveVoiceSession extends VoiceSession {
   opusStream: AudioReceiveStream | null;
   decoder: opus.Decoder | null;
   aggregator: UtteranceAggregator;
+  speech: SpeechQueue | null;
   queue: Promise<void>;
 }
-
-export type VoiceHandlerSetter = (handler: MessageHandler) => void;
 
 export interface VoiceAutoJoinInput {
   autoJoinEnabled: boolean;
@@ -139,4 +148,43 @@ export interface UtteranceAggregator {
   flush(): void;
 
   discard(): void;
+}
+
+export type AudioPlayHandler = (audio: Buffer) => Promise<void>;
+
+export interface PrepareSpeechTextOptions {
+  // ? Character language code, for example pt-BR. Only the code and
+  // ? link placeholders and percent/ampersand localize in this
+  // ? generic pass; words themselves never change here.
+  language?: string;
+}
+
+// ? Prepares already cleaned reply text for spoken delivery in the
+// ? character language. Implementations must never throw: on any
+// ? failure they return the input unchanged, so she still speaks.
+export type SpeechPreparer = (text: string) => Promise<string>;
+
+export interface LlmSpeechPreparerOptions {
+  llm: Pick<LLMProvider, 'complete'>;
+  model: string;
+  language: string;
+
+  // ? Hard cap on the preparation call. Voice latency budget is
+  // ? tight, so a slow answer loses to the deterministic text.
+  timeoutMs?: number;
+}
+
+export interface SpeechQueueOptions {
+  tts: TTSProvider;
+  language: string;
+  prepareSpeech?: SpeechPreparer | null;
+  voiceId?: string;
+  play: AudioPlayHandler;
+  stopPlayback: () => void;
+}
+
+export interface SpeechQueue {
+  speak(text: string): void;
+
+  stop(): void;
 }

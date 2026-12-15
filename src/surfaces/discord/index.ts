@@ -15,7 +15,7 @@ export class DiscordSurface implements Surface {
 
   readonly capabilities: SurfaceCapabilities = {
     voiceIn: true,
-    voiceOut: false,
+    voiceOut: true,
     textIn: true,
     textOut: true,
   };
@@ -53,6 +53,9 @@ export class DiscordSurface implements Surface {
       language: options.language,
       stt: options.stt,
       judge: options.judge,
+      tts: options.tts,
+      speechPreparer: options.speechPreparer,
+      voiceId: options.voiceId,
     });
 
     this.client = new Client(DISCORD_CLIENT_OPTIONS);

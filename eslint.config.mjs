@@ -54,7 +54,7 @@ export default defineConfig(
       'newline-before-return': 'error',
     },
   },
-  { ignores: ['eslint.config.mjs', 'node_modules/**', 'dist/**', 'generated/**'] },
+  { ignores: ['eslint.config.mjs', 'node_modules/**', 'dist/**', 'generated/**', 'services/**'] },
   {
     files: ['**/*.test.ts', '**/*.spec.ts'],
     rules: {
