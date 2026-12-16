@@ -189,6 +189,11 @@ export interface PrepareSpeechTextOptions {
   language?: string;
 }
 
+// ? Why a cleaned reply is worth an LLM speech preparation call.
+// ? Null from the gate means clean prose that synthesis reads fine
+// ? as written, so the call is skipped and the turn stays fast.
+export type SpeechPreparationReason = 'digit' | 'symbol' | 'acronym' | 'abbreviation';
+
 // ? Prepares already cleaned reply text for spoken delivery in the
 // ? character language. Implementations must never throw: on any
 // ? failure they return the input unchanged, so she still speaks.

@@ -1,4 +1,5 @@
 import { logger } from '@/core/logger';
+import { needsSpeechPreparation } from '@/surfaces/discord/voice/needs-speech-preparation';
 import { prepareSpeechText } from '@/surfaces/discord/voice/prepare-speech';
 
 import type { LlmSpeechPreparerOptions, SpeechPreparer } from '@/surfaces/discord/voice/types';
@@ -11,8 +12,11 @@ const DEFAULT_TIMEOUT_MS = 2_500;
 // ? numbers, dates, currency and symbols read the way a person
 // ? would say them in the character language, whatever it is. One
 // ? cheap call on the memory model, temperature 0, reasoning off,
-// ? hard timeout. Any failure, timeout, empty answer, or output
-// ? whose length looks like a rewrite instead of a preparation
+// ? hard timeout. Clean prose skips the call entirely through the
+// ? gate in needs-speech-preparation.ts, so a normal reply does
+// ? not pay preparation latency. Any failure, timeout, empty
+// ? answer, or output whose length looks like a rewrite instead
+// ? of a preparation
 // ? falls back to the deterministic text, so she always speaks and
 // ? never waits long on this layer.
 export function createLlmSpeechPreparer(options: LlmSpeechPreparerOptions): SpeechPreparer {
@@ -20,6 +24,15 @@ export function createLlmSpeechPreparer(options: LlmSpeechPreparerOptions): Spee
 
   return async (text: string): Promise<string> => {
     if (!text.trim()) return text;
+
+    // ? Clean prose goes straight to synthesis. The skip logs its
+    // ? reason and the text, so a gate that skips too much or too
+    // ? little is visible in the log instead of guessed later.
+    if (!needsSpeechPreparation(text)) {
+      logger.debug(`Skipped LLM speech preparation, clean prose: ${text}`, { tag: 'voice' });
+
+      return text;
+    }
 
     try {
       const completion = options.llm.complete(

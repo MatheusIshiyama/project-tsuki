@@ -15,6 +15,14 @@ function fakeLlm(reply: string, calls: { messages: ChatMessage[]; options: Compl
 }
 
 describe('createLlmSpeechPreparer', () => {
+  it('skips the LLM call on clean prose and returns it unchanged', async () => {
+    const calls: { messages: ChatMessage[]; options: CompleteOptions }[] = [];
+    const prepare = createLlmSpeechPreparer({ llm: fakeLlm('Prepared spoken text.', calls), model: 'cheap-model', language: 'en' });
+
+    await expect(prepare('That sounds good, tell me more about it.')).resolves.toBe('That sounds good, tell me more about it.');
+    expect(calls).toHaveLength(0);
+  });
+
   it('prepares text in the character language with a strict prompt', async () => {
     const calls: { messages: ChatMessage[]; options: CompleteOptions }[] = [];
     const prepare = createLlmSpeechPreparer({ llm: fakeLlm('Prepared spoken text.', calls), model: 'cheap-model', language: 'ja' });
@@ -61,13 +69,13 @@ describe('createLlmSpeechPreparer', () => {
       language: 'en',
     });
 
-    await expect(empty('hello there.')).resolves.toBe('hello there.');
-    await expect(rewritten('hello.')).resolves.toBe('hello.');
+    await expect(empty('hello there btw.')).resolves.toBe('hello there btw.');
+    await expect(rewritten('btw hi.')).resolves.toBe('btw hi.');
   });
 
   it('cleans artifacts the model reintroduces', async () => {
     const prepare = createLlmSpeechPreparer({ llm: fakeLlm('**Prepared** text 🎉'), model: 'cheap-model', language: 'en' });
 
-    await expect(prepare('raw text.')).resolves.toBe('Prepared text.');
+    await expect(prepare('raw btw text.')).resolves.toBe('Prepared text.');
   });
 });
