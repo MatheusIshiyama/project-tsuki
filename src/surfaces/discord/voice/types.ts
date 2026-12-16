@@ -148,6 +148,11 @@ export type AggregatorNow = () => number;
 
 export interface UtteranceAggregatorOptions {
   quietWindowMs: number;
+
+  // ? Shorter quiet window for buffered text the gate reads as
+  // ? clearly complete. It flushes after this window with no judge
+  // ? call, so short commands stay fast.
+  fastQuietWindowMs: number;
   incompleteWaitMs: number;
   maxWaitMs: number;
   maxJudgeCalls: number;
@@ -156,6 +161,19 @@ export interface UtteranceAggregatorOptions {
   schedule?: AggregatorSchedule;
   now?: AggregatorNow;
 }
+
+// ? Why buffered speech is ambiguous enough to pay for an endpoint
+// ? judge call. Null from the gate means it clearly reads as a
+// ? finished short thought, so it flushes on the fast window and
+// ? the judge is skipped.
+export type EndpointJudgeReason =
+  | 'trailing-word'
+  | 'hesitation'
+  | 'open-punctuation'
+  | 'open-question'
+  | 'fragment'
+  | 'long-thought'
+  | 'no-closing-punctuation';
 
 // ? Decides whether accumulated speech is a finished thought. True
 // ? flushes now, false waits for more. Throwing means the judge could

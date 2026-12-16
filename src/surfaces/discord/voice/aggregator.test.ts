@@ -20,6 +20,7 @@ function harness(judge?: EndpointJudge): Harness {
 
   const aggregator = new VoiceUtteranceAggregator({
     quietWindowMs: 900,
+    fastQuietWindowMs: 500,
     incompleteWaitMs: 1_800,
     maxWaitMs: 30_000,
     maxJudgeCalls: 3,
@@ -61,7 +62,7 @@ describe('VoiceUtteranceAggregator', () => {
   it('flushes at once when the judge says the thought is complete', async () => {
     const { aggregator, flushed, advance, settle } = harness(async () => true);
 
-    aggregator.add({ text: 'What time is it?' });
+    aggregator.add({ text: 'The migration step timed out' });
     advance(899);
     await settle();
 
@@ -70,7 +71,7 @@ describe('VoiceUtteranceAggregator', () => {
     advance(1);
     await settle();
 
-    expect(flushed.map((item) => item.text)).toEqual(['What time is it?']);
+    expect(flushed.map((item) => item.text)).toEqual(['The migration step timed out']);
   });
 
   it('waits through an incomplete thought and joins what follows', async () => {
@@ -84,11 +85,13 @@ describe('VoiceUtteranceAggregator', () => {
     expect(flushed).toEqual([]);
 
     advance(1_000);
-    aggregator.add({ text: 'the migration step timed out.' });
+    aggregator.add({ text: 'the migration step timed out while the old schema was still locked by another process.' });
     advance(900);
     await settle();
 
-    expect(flushed.map((item) => item.text)).toEqual(['The deploy failed because the migration step timed out.']);
+    expect(flushed.map((item) => item.text)).toEqual([
+      'The deploy failed because the migration step timed out while the old schema was still locked by another process.',
+    ]);
     expect(flushed[0]?.parts).toBe(2);
   });
 
@@ -129,11 +132,11 @@ describe('VoiceUtteranceAggregator', () => {
       throw new Error('judge down');
     });
 
-    aggregator.add({ text: 'Hello there.' });
+    aggregator.add({ text: 'Hello there' });
     advance(900);
     await settle();
 
-    expect(flushed.map((item) => item.text)).toEqual(['Hello there.']);
+    expect(flushed.map((item) => item.text)).toEqual(['Hello there']);
   });
 
   it('flushes on the timer alone when no judge is configured', () => {
@@ -150,7 +153,7 @@ describe('VoiceUtteranceAggregator', () => {
   it('partials extend the quiet window', async () => {
     const { aggregator, flushed, advance, settle } = harness(async () => true);
 
-    aggregator.add({ text: 'One more thing.' });
+    aggregator.add({ text: 'One more thing' });
     advance(800);
     aggregator.notePartial();
     advance(800);
@@ -182,10 +185,79 @@ describe('VoiceUtteranceAggregator', () => {
   it('reports aggregation and judge timing on flush', async () => {
     const { aggregator, flushed, advance, settle } = harness(async () => true);
 
-    aggregator.add({ text: 'Timing matters here.' });
+    aggregator.add({ text: 'The migration step timed out' });
     advance(900);
     await settle();
 
     expect(flushed[0]?.timing).toEqual({ waitMs: 900, judgeMs: 0 });
+  });
+
+  it('flushes a clearly complete short command on the fast window without judging', async () => {
+    let judgeCalls = 0;
+    const { aggregator, flushed, advance, settle } = harness(async () => {
+      judgeCalls += 1;
+
+      return true;
+    });
+
+    aggregator.add({ text: 'What time is it?' });
+    advance(499);
+    await settle();
+
+    expect(flushed).toEqual([]);
+
+    advance(1);
+    await settle();
+
+    expect(flushed.map((item) => item.text)).toEqual(['What time is it?']);
+    expect(flushed[0]?.timing).toEqual({ waitMs: 500, judgeMs: 0 });
+    expect(judgeCalls).toBe(0);
+  });
+
+  it('still judges a long complete sentence instead of fast flushing an explanation', async () => {
+    let judgeCalls = 0;
+    const { aggregator, flushed, advance, settle } = harness(async () => {
+      judgeCalls += 1;
+
+      return true;
+    });
+
+    aggregator.add({
+      text: 'The migration timed out while the old schema was still locked by another process on the server.',
+    });
+    advance(500);
+    await settle();
+
+    expect(flushed).toEqual([]);
+    expect(judgeCalls).toBe(0);
+
+    advance(400);
+    await settle();
+
+    expect(flushed).toHaveLength(1);
+    expect(judgeCalls).toBe(1);
+  });
+
+  it('a partial after a complete thought pushes the flush to the full window', async () => {
+    let judgeCalls = 0;
+    const { aggregator, flushed, advance, settle } = harness(async () => {
+      judgeCalls += 1;
+
+      return true;
+    });
+
+    aggregator.add({ text: 'What time is it?' });
+    advance(400);
+    aggregator.notePartial();
+    advance(800);
+    await settle();
+
+    expect(flushed).toEqual([]);
+
+    advance(100);
+    await settle();
+
+    expect(flushed.map((item) => item.text)).toEqual(['What time is it?']);
+    expect(judgeCalls).toBe(0);
   });
 });
