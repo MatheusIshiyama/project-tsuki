@@ -1,10 +1,7 @@
 import { primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
-// ? Voice channels the owner explicitly registered for auto-join, in any
-// ? guild. This is an allowlist he controls with /config voice, separate
-// ? from channel_configs: registering a voice channel grants no mode and
-// ? changes no memory visibility. The text channel stored beside it is
-// ? where she answers when she follows him into that voice channel.
+// ? Owner-registered auto-join allowlist. Registering grants no mode
+// ? and changes no memory visibility; the text channel is the answer.
 export const voiceChannels = sqliteTable(
   'voice_channels',
   {

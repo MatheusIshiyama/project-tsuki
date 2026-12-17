@@ -22,22 +22,17 @@ export interface IncomingMessage {
 export interface CharacterResponse {
   thought: string | null;
 
-  // ? Chat version of the reply, posted as written. Emoji, written
-  // ? laughter and chat shorthand belong here, never in speech.
+  // ? Chat version, posted as written. Emoji and written laughter belong here.
   text: string | null;
 
-  // ? Spoken version of the same reply, clean for text-to-speech:
-  // ? no emoji, no written laughter in any language, no symbols,
-  // ? natural spoken form. Thought is private and reaches neither.
+  // ? Spoken version, clean for text-to-speech. Thought reaches neither field.
   speech: string | null;
   emotion: Emotion;
-  intensity: number; // ? 0 to 1. Drives how strong the avatar expression should be.
+  intensity: number; // ? 0 to 1.
 }
 
 export interface PrepareSpeechTextOptions {
-  // ? Character language code, for example pt-BR. Only the code and
-  // ? link placeholders and percent/ampersand localize in this
-  // ? generic pass; words themselves never change here.
+  // ? Only placeholders and percent/ampersand localize; words never change here.
   language?: string;
 }
 
@@ -45,9 +40,7 @@ export interface CharacterVoice {
   voiceId: string;
 }
 
-// ? Optional voice reference living in the character folder, beside
-// ? soul.md and character.json: voice.mp3 plus voice.txt with the
-// ? exact transcript. Both present means clone this voice; neither
+// ? Optional voice.mp3 and voice.txt pair in the character folder; absent
 // ? means the TTS provider default voice.
 export interface CharacterVoiceReference {
   audioPath: string;
@@ -59,11 +52,8 @@ export interface VoiceReferenceResult {
   warning: string | null;
 }
 
-// ? Optional fine-tuned voice model living in the character folder
-// ? as voice-model/, beside voice.mp3 and voice.txt: a merged
-// ? Base-format checkpoint the clone runs on instead of the stock
-// ? Base model. Absent means stock. The folder is gitignored, so
-// ? weights never enter the repo.
+// ? Optional voice-model/ checkpoint in the character folder; absent means
+// ? stock. The folder is gitignored, so weights never enter the repo.
 export interface VoiceModelResult {
   modelPath: string | null;
   warning: string | null;
@@ -85,18 +75,10 @@ export interface Character {
   voice: CharacterVoice;
   voiceReference: CharacterVoiceReference | null;
 
-  // ? Set when only half of the voice.mp3 and voice.txt pair exists,
-  // ? or the transcript is empty. Bootstrap logs it and she speaks
-  // ? with the default voice instead of crashing over an optional file.
   voiceReferenceWarning: string | null;
 
-  // ? Absolute path of the character voice-model/ checkpoint, or
-  // ? null when she has none and the stock Base model clones her.
   voiceModelPath: string | null;
 
-  // ? Set when voice-model/ exists but is incomplete, or when a
-  // ? model is present without the voice.mp3 and voice.txt pair it
-  // ? clones from. Bootstrap logs it; she still speaks.
   voiceModelWarning: string | null;
   expressions: CharacterExpressions;
 }

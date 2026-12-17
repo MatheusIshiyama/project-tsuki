@@ -81,6 +81,7 @@ over the file.
 import gc
 import io
 import json
+import logging
 import os
 import sys
 import threading
@@ -95,13 +96,20 @@ from fastapi.responses import JSONResponse, Response
 from faster_qwen3_tts import FasterQwen3TTS
 from pydantic import BaseModel
 
-# ? Service output is usually a pipe into the bot log, and Python
-# ? block-buffers prints to a pipe: lines would arrive in bursts
-# ? minutes later, or never during a hang, which is exactly when
-# ? they are needed. Line buffering once here, for every print,
-# ? instead of a flush argument scattered at call sites.
+# ? Line buffering: output is a pipe into the bot log, and block
+# ? buffering would hide lines during a hang, when they matter.
 sys.stdout.reconfigure(line_buffering=True)
 sys.stderr.reconfigure(line_buffering=True)
+
+# ? faster-qwen3-tts still passes deprecated torch_dtype= upstream;
+# ? drop that one warning, remove this filter once it passes dtype.
+class DropTorchDtypeDeprecation(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        return "`torch_dtype` is deprecated" not in record.getMessage()
+
+
+for _logger_name in ("transformers.configuration_utils", "transformers.modeling_utils"):
+    logging.getLogger(_logger_name).addFilter(DropTorchDtypeDeprecation())
 
 
 def load_env_file() -> None:
@@ -145,24 +153,14 @@ def load_env_file() -> None:
 
         os.environ.setdefault(key, value)
 
-
 load_env_file()
 
-# ? When the engine spawns this service it passes its own pid.
-# ? Watchers like tsx watch kill the bot without running its
-# ? shutdown, so the service watches the parent itself and exits
-# ? instead of orphaning on the port. A manual start sets no
-# ? parent and is never touched.
+# ? Engine passes its pid; service exits with it instead of orphaning.
+# ? Manual starts set no parent and are never touched.
 PARENT_PID = int(os.environ.get("TSUKI_PARENT_PID") or 0) or None
 
-# ? The process that spawned the bot, tsx watch under pnpm dev.
-# ? Ctrl+C in cmd can end the batch job and the watcher while
-# ? the bot survives orphaned and its pid still alive, so the
-# ? parent watchdog above never fires. Watching the watcher too
-# ? closes that hole: if it is gone, the dev session is over and
-# ? the voice goes with it. The poll below runs every half
-# ? second, so an orphaned service outlives its bot or watcher
-# ? by less than a second, never indefinitely.
+# ? Watcher pid too: Ctrl+C can kill watcher and batch job while the
+# ? bot survives orphaned, so the parent watchdog alone never fires.
 WATCH_PID = int(os.environ.get("TSUKI_WATCH_PID") or 0) or None
 
 
@@ -178,7 +176,6 @@ def parent_alive(pid: int) -> bool:
         kernel32.GetExitCodeProcess.restype = wintypes.BOOL
         kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
 
-        # PROCESS_QUERY_LIMITED_INFORMATION
         handle = kernel32.OpenProcess(0x1000, False, pid)
 
         if not handle:
@@ -190,12 +187,8 @@ def parent_alive(pid: int) -> bool:
             if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
                 return False
 
-            # ? OpenProcess alone is not proof of life: a terminated
-            # ? process object stays openable while any handle to it
-            # ? exists, and the tsx watcher holds one to the bot it
-            # ? spawned. That zombie read as alive forever and the
-            # ? service orphaned on the port. STILL_ACTIVE is the
-            # ? only exit code that means running.
+            # ? OpenProcess is not proof of life: terminated processes stay
+            # ? openable while a handle exists. STILL_ACTIVE means running.
             return exit_code.value == 259  # STILL_ACTIVE
         finally:
             kernel32.CloseHandle(handle)
@@ -220,14 +213,9 @@ def watch_parent() -> None:
             print("Watcher process is gone, voice service shutting down.")
             os._exit(0)
 
-
 if PARENT_PID:
-    # ? Pid watchdog only, deliberately no stdin reader: the
-    # ? engine spawns this service with stdin ignored, because a
-    # ? stdin pipe held open by the bot wedged the model load
-    # ? chain before weights loaded, while a manual start in a
-    # ? terminal configured in seconds. Nothing here may read
-    # ? stdin, so nothing in the load chain can block on it.
+    # ? No stdin reader, deliberately: a stdin pipe held open by the bot
+    # ? wedged model loading. Nothing here may read stdin.
     print(f"Watchdogs armed: bot pid {PARENT_PID}, watcher pid {WATCH_PID}.")
     threading.Thread(target=watch_parent, daemon=True).start()
 
@@ -250,8 +238,7 @@ if ATTENTION not in ("sdpa", "eager", "flash_attention_2"):
         "use sdpa, eager, or flash_attention_2"
     )
 
-# ? The engine sends BCP-47 style codes from character config, for
-# ? example pt-BR. Qwen wants full language names.
+# ? Engine sends BCP-47 codes (pt-BR); Qwen wants language names.
 LANGUAGE_NAMES = {
     "zh": "Chinese",
     "en": "English",
@@ -267,12 +254,10 @@ LANGUAGE_NAMES = {
 
 device = "cuda:0" if torch.cuda.is_available() else "cpu"
 
-# One synthesis or configure at a time: the GPU is the bottleneck and
-# parallel requests would only fight over VRAM.
+# One synthesis or configure at a time: parallel requests fight over VRAM.
 lock = threading.Lock()
 
-# ? status: unconfigured (no model, waiting for the engine), loading
-# ? (weights downloading or loading), ok (ready to synthesize).
+# ? status: unconfigured, loading, or ok (ready to synthesize).
 state = {
     "status": "unconfigured",
     "mode": None,
@@ -286,12 +271,8 @@ state = {
 
 
 def model_id_for(mode: str, model_path: str = "", allow_override: bool = False) -> str:
-    # ? A fine-tuned checkpoint replaces the stock Base model in
-    # ? clone mode only. The character voice model sent by the
-    # ? engine is the normal path. QWEN_MODEL_ID applies only to
-    # ? standalone startup without the engine, never to an engine
-    # ? configure, so a leftover env value cannot hijack the
-    # ? character voice. Default voice always loads CustomVoice.
+    # ? Clone only: character model_path is the normal path; QWEN_MODEL_ID
+    # ? is standalone-only, so a leftover env value cannot hijack voice.
     if mode == "clone" and model_path:
         return model_path
 
@@ -392,9 +373,7 @@ def configure(mode: str, reference_path: str, reference_text: str, model_path: s
     state["mode"] = mode
     state["model_id"] = resolved_model_id
 
-    # ? One print per stage with elapsed time, so a configure that
-    # ? never returns names the stage it died in instead of leaving
-    # ? a bare Loading line. No heartbeat: stages are enough.
+    # ? Stage prints name where a hung configure died.
     started = time.time()
     print(f"Loading {state['model_id']} ({mode} voice) on {device}, attention {ATTENTION}...")
     model = FasterQwen3TTS.from_pretrained(
@@ -461,7 +440,6 @@ def generate(text: str, language: str, voice_id: str = ""):
     return model.generate_custom_voice(**kwargs)
 
 
-
 def warmup() -> None:
     """Capture CUDA graphs and pay first-run costs at configure time.
 
@@ -493,8 +471,6 @@ class SynthesizeRequest(BaseModel):
     text: str
     language: str = ""
     voice_id: str = ""
-
-
 
 
 def language_name(code: str) -> str:
@@ -579,10 +555,8 @@ def synthesize(request: SynthesizeRequest):
     return Response(content=buffer.getvalue(), media_type="audio/wav")
 
 
-
 if __name__ == "__main__":
-    # ? Standalone clone testing only. With no env reference the
-    # ? service waits unconfigured and the engine decides the mode.
+    # ? Standalone clone testing only; otherwise the engine configures.
     if ENV_REFERENCE_PATH:
         with lock:
             configure("clone", ENV_REFERENCE_PATH, ENV_REFERENCE_TEXT, allow_override=True)

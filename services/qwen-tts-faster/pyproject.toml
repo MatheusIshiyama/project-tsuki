@@ -14,12 +14,8 @@ dependencies = [
     "uvicorn==0.40.0",
 ]
 
-# ? Torch with CUDA comes from the PyTorch index, not PyPI, so a fresh
-# ? install gets the GPU build without manual index flags. This
-# ? service needs an NVIDIA GPU; there is no CPU path. Note that
-# ? faster-qwen3-tts pulls qwen-tts-hf, a compatibility build that
-# ? provides the qwen_tts package; do not add qwen-tts here, the two
-# ? distributions conflict in one environment.
+# ? CUDA torch comes from the PyTorch index, not PyPI. Do not add
+# ? qwen-tts: faster-qwen3-tts pulls a conflicting compatibility build.
 [tool.uv.sources]
 torch = { index = "pytorch-cu126" }
 torchaudio = { index = "pytorch-cu126" }
@@ -29,13 +25,8 @@ name = "pytorch-cu126"
 url = "https://download.pytorch.org/whl/cu126"
 explicit = true
 
-# ? This is a service you run, not a package you import.
-# ? link-mode copy keeps installs quiet when the uv cache and this
-# ? folder live on different filesystems, where hardlinks cannot
-# ? cross and uv warns on every sync. The tradeoff is a slower
-# ? install and the dependencies duplicated on disk instead of
-# ? linked from the cache, torch included. On a single filesystem,
-# ? removing this line restores the faster default.
+# ? Run-only service, not a package. link-mode copy avoids uv hardlink
+# ? warnings when cache and folder are on different filesystems.
 [tool.uv]
 package = false
 link-mode = "copy"

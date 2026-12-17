@@ -32,8 +32,6 @@ export class DiscordSurface implements Surface {
       this.configs.set(config.channelId, config);
     }
 
-    // ? Nothing reads the workspace for behavior yet. This line is the proof
-    // ? she wakes up knowing where home is, and what the tools step builds on.
     const workspaces = options.workspaces.list(this.name);
 
     if (workspaces.length === 0) {

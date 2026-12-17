@@ -37,8 +37,6 @@ describe('decideVoiceAutoJoin', () => {
   });
 
   it('joins a registered channel in any guild, answering in its text channel', () => {
-    // ? The event resolves a /config voice registration to its stored text
-    // ? channel, workspace or not. The policy only sees the answer channel.
     const decision = decideVoiceAutoJoin({ ...base, answerChannelId: 'text-9' });
 
     expect(decision).toEqual({ action: 'join', voiceChannelId: 'voice-1', answerChannelId: 'text-9' });

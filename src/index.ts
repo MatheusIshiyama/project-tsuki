@@ -95,9 +95,7 @@ async function bootstrap(): Promise<void> {
 
   const tts = env.TTS_PROVIDER === 'qwen' ? new QwenTTSProvider({ baseUrl: env.QWEN_TTS_URL }) : null;
 
-  // ? One command runs bot and voice: when the service does not
-  // ? answer health, the engine starts it and stops only the child
-  // ? it spawned. A service already running stays untouched.
+  // ? Stops only the child it spawned; an already running service stays untouched.
   const qwenService = tts
     ? new QwenServiceSupervisor({
         servicePath: env.QWEN_TTS_SERVICE_PATH,
@@ -109,11 +107,8 @@ async function bootstrap(): Promise<void> {
       })
     : null;
 
-  // ? Voice warms up in the background: spawning the service and
-  // ? loading her model can take minutes on first configure, and the
-  // ? bot must answer in text long before that. Synthesize waits on
-  // ? the in-flight configure inside the provider, so an early voice
-  // ? turn queues behind warmup instead of racing a 409.
+  // ? Warm up in the background so text answers during configure; early voice
+  // ? turns queue behind it instead of racing a 409.
   let shuttingDown = false;
 
   const startVoice = async (): Promise<void> => {
@@ -161,9 +156,7 @@ async function bootstrap(): Promise<void> {
     }),
     tts,
 
-    // ? Only wired when she can actually speak. The preparer uses
-    // ? the cheap memory model and falls back to deterministic
-    // ? cleanup on any failure, so voice never waits on it long.
+    // ? Only wired when she can speak; falls back to deterministic cleanup.
     speechPreparer:
       env.VOICE_SPEECH_LLM && tts
         ? createLlmSpeechPreparer({
@@ -189,12 +182,10 @@ async function bootstrap(): Promise<void> {
 
     logger.info('Shutting down.', { tag: 'bootstrap' });
 
-    // ? Voice first, synchronously: tsx watch kills this process
-    // ? on Ctrl+C before async cleanup finishes, and the service
-    // ? used to orphan on the port because its stop ran last.
+    // ? Voice first, synchronously: tsx watch can kill this process before async
+    // ? cleanup finishes, orphaning the service on the port.
     qwenService?.stopSync();
 
-    // ? Discord gets five seconds, then the process leaves anyway.
     await Promise.race([discord.stop(), new Promise((resolve) => setTimeout(resolve, 5_000))]);
 
     database.close();
@@ -207,13 +198,8 @@ async function bootstrap(): Promise<void> {
   process.once('SIGINT', () => void shutdown());
   process.once('SIGTERM', () => void shutdown());
 
-  // ? Under tsx watch the bot is a forked child with an IPC
-  // ? channel. Ctrl+C in cmd can end the batch job and the
-  // ? watcher without SIGINT ever reaching this process, leaving
-  // ? the bot orphaned with the voice service still holding the
-  // ? port. The IPC channel closing is the watcher death notice
-  // ? that cannot be swallowed, so it runs the same shutdown.
-  // ? Production has no IPC channel and never arms this.
+  // ? Under tsx watch, Ctrl+C may never deliver SIGINT to this forked child.
+  // ? IPC disconnect is the watcher death notice; production never arms this.
   if (process.send) process.once('disconnect', () => void shutdown());
 
   await discord.start((message) => brain.handle(message));

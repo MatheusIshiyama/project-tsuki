@@ -25,8 +25,7 @@ export const configReflectSubcommand: DiscordSubcommand = {
   data: new SlashCommandSubcommandBuilder().setName('reflect').setDescription('Run a memory reflection pass now'),
 
   async execute(context, interaction) {
-    // ? A reflection pass calls the model per bucket, so it outlives the
-    // ? first reply window. Defer first, answer when it is done.
+    // ? Reflection outlives the first reply window, so defer first.
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
     try {

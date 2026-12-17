@@ -4,8 +4,6 @@ import { VoiceUtteranceAggregator } from '@/surfaces/discord/voice/aggregator';
 
 import type { AggregatedUtterance, EndpointJudge } from '@/surfaces/discord/voice/types';
 
-// ? Manual clock and timers: advance() fires due callbacks in order,
-// ? settle() lets the async judge decision land.
 interface Harness {
   aggregator: VoiceUtteranceAggregator;
   flushed: AggregatedUtterance[];

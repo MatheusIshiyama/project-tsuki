@@ -4,15 +4,8 @@ import { chunkSpeech } from '@/surfaces/discord/voice/chunker';
 
 import type { SpeechQueueOptions, SpeechTiming } from '@/surfaces/discord/voice/types';
 
-// ? Speaks each reply whole, one synthesis per reply. Sentence
-// ? chunking was removed after the first live test on 2026-12-13:
-// ? short phrases gave the voice clone too little context and her
-// ? identity drifted between chunks. Only extremely large replies
-// ? split, into balanced large chunks (see chunker), pipelined so
-// ? chunk N plays while N+1 synthesizes. Replies queue in order, one
-// ? voice at a time. stop() is the kill switch: current playback
-// ? ends, pending chunks and replies drop. Barge-in, interrupting
-// ? her mid-reply because the owner spoke, is step 3.
+// ? Each reply synthesizes whole; only very large replies split into
+// ? balanced chunks. stop() drops playback and everything pending.
 export class SpeechQueue {
   private readonly options: SpeechQueueOptions;
   private chain: Promise<void> = Promise.resolve();
@@ -38,10 +31,8 @@ export class SpeechQueue {
       };
     });
 
-    // ? Preparation runs inside the chain, so replies keep their
-    // ? order and stop() during preparation still drops the reply.
-    // ? The returned promise resolves when playback starts, so the
-    // ? caller can log the turn without waiting for her to finish.
+    // ? Preparation runs in the chain to keep order; the promise resolves
+    // ? when playback starts, not when it ends.
     this.chain = this.chain.then(() => this.prepareAndSpeak(text, generation, report));
 
     return started;
@@ -56,11 +47,8 @@ export class SpeechQueue {
 
     const prepareStartedAt = Date.now();
 
-    // ? The text channel keeps the original reply; only the spoken
-    // ? copy is cleaned of chat artifacts before synthesis. The
-    // ? optional LLM layer then expands abbreviations, numbers and
-    // ? symbols in the character language; it never throws, and a
-    // ? failure here still falls back to the cleaned text.
+    // ? Only the spoken copy is cleaned; the text reply stays original.
+    // ? Preparation failure falls back to the cleaned text.
     const cleaned = prepareSpeechText(text, { language: this.options.language });
 
     if (!cleaned) {

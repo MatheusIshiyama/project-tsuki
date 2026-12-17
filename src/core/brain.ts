@@ -12,34 +12,20 @@ import type { LLMRouter } from '@/providers/llm';
 import type { ResponseFormat } from '@/providers/llm/types';
 import type { RerankerProvider } from '@/providers/reranker/types';
 
-// ? text and speech are optional in the raw output so a model that
-// ? omits one still answers through the fallbacks below instead of
-// ? failing the turn. The normalized response always carries both.
+// ? text and speech are optional in the raw output so a missing one falls back
+// ? instead of failing the turn. The normalized response always carries both.
 const responseSchema = z.object({
   thought: z.string().nullable(),
   text: z.string().nullable().optional(),
   speech: z.string().nullable().optional(),
-  // ? Emotion and intensity are not in the soul contract or the
-  // ? examples, so the model is never asked for them. They stay
-  // ? optional here so a reply that carries them still parses,
-  // ? and the normalized response defaults them below until an
-  // ? avatar expression consumer asks the model for them again.
+  // ? Not in the soul contract, so the model is never asked for these. Optional
+  // ? so a reply carrying them still parses; defaults are applied below.
   emotion: z.enum(['neutral', 'happy', 'excited', 'sad', 'angry', 'surprised', 'sleepy', 'teasing', 'soft']).optional(),
   intensity: z.number().min(0).max(1).optional(),
 });
 
-// ? Wire schema for structured outputs, derived from the parser
-// ? schema so the two can never drift. Strict mode demands every
-// ? property in required plus additionalProperties false, so text
-// ? and speech are required on the wire even though the parser
-// ? accepts them missing: null still means silence or fallback,
-// ? and a model that omits a field anyway only happens on the
-// ? downgraded plain request, where the fallbacks below apply.
-// ? The $schema marker is the only piece the provider does not
-// ? want. The prompt still spells the shape out and
-// ? parseCharacterResponse still guards the reply, because a model
-// ? or endpoint without structured outputs falls back to plain
-// ? requests with no format at all.
+// ? Derived from the parser schema so they cannot drift. Strict mode requires
+// ? text and speech on the wire (null allowed); the parser still guards plain replies.
 const { $schema: _schemaMarker, ...characterResponseSchema } = z.toJSONSchema(
   responseSchema.omit({ emotion: true, intensity: true }).required({ text: true, speech: true }),
 );
@@ -49,10 +35,8 @@ export const characterResponseFormat: ResponseFormat = {
   schema: characterResponseSchema,
 };
 
-// ? Plain prose is speakable, attempted JSON never is. A model that
-// ? starts the contract and breaks it may have written its private
-// ? thought into the text, so any contract marker, in any position
-// ? and with any quoting, fails the turn instead of being spoken.
+// ? Plain prose is speakable, attempted JSON never is: a broken contract may
+// ? carry the private thought, so any contract marker fails the turn.
 const contractMarker = /(?:^|[\s{,])["']?(?:thought|text|speech|emotion|intensity)["']?\s*:|```\s*json/i;
 
 const maxPlainSpeechLength = 2000;
@@ -80,8 +64,7 @@ export function parseCharacterResponse(text: string, language?: string): Charact
       if (start === 0 || contractMarker.test(trimmed)) throw error;
     }
 
-    // ? A complete JSON object with the wrong shape is still attempted
-    // ? JSON, never prose to speak raw.
+    // ? A complete JSON object with the wrong shape is never prose to speak raw.
     if (candidate !== undefined) {
       const parsed = responseSchema.parse(candidate);
       const replyText = cleanField(parsed.text);
@@ -89,9 +72,7 @@ export function parseCharacterResponse(text: string, language?: string): Charact
 
       return {
         thought: parsed.thought,
-        // ? Missing text posts the spoken version; missing speech
-        // ? speaks the chat version through deterministic cleanup,
-        // ? so markdown and emoji never reach synthesis either way.
+        // ? Missing speech speaks the cleaned chat text, so markup never reaches synthesis.
         text: replyText ?? replySpeech,
         speech: replySpeech ?? (replyText ? prepareSpeechText(replyText, { language }) || null : null),
         emotion: parsed.emotion ?? 'neutral',
@@ -150,13 +131,8 @@ export class Brain {
   async handle(message: IncomingMessage): Promise<CharacterResponse> {
     const key = `${message.surface}:${message.conversationId}:${message.mode}`;
 
-    // ? History replays raw, the way the persona examples teach:
-    // ? the owner message as it came, anyone else wrapped in a
-    // ? <from> tag, and her reply as the compact JSON contract.
-    // ? Thought is the one field never replayed, because it is
-    // ? never stored. Turns saved before isOwner existed replay
-    // ? as someone else, so clear short-term memory after this
-    // ? change instead of letting old turns misidentify the owner.
+    // ? Replay raw as the persona examples teach: owner as-is, others in a <from>
+    // ? tag, reply as JSON without thought. Turns without isOwner replay as others.
     const history = this.memory.history(key).map((turn) => ({
       role: turn.role,
       content:
@@ -181,11 +157,8 @@ export class Brain {
     const candidates = await this.longTermMemory.search(searchQuery, {
       limit: 20,
       visibleIn,
-      // ? Loose triage only, the reranker decides relevance below.
-      // ? Calibrated on e5-base (2026-12-13): relevant memories scored
-      // ? 0.80 to 0.84, irrelevant up to 0.79. The pool stays below both,
-      // ? because the search query carries recent context that can dilute
-      // ? the score, and irrelevant candidates cost only reranker time.
+      // ? Loose triage, the reranker decides. e5-base calibration: relevant scored
+      // ? 0.80 to 0.84, irrelevant up to 0.79; context in the query can dilute scores.
       minSimilarity: 0.75,
       registerAccess: false,
     });
@@ -193,7 +166,7 @@ export class Brain {
     let memories: MemoryMatch[];
 
     try {
-      // ? vector search uses context to build the pool; the reranker judges the current message only
+      // ? Search uses context to build the pool; the reranker judges this message only.
       const { scores, latencyMs } = await this.reranker.score(
         message.text,
         candidates.map((candidate) => candidate.memory.text),
@@ -219,9 +192,7 @@ export class Brain {
       // ! reranker down should not silence her; fall back to the similarity cut
       logger.warn('Reranker failed, falling back to similarity recall', { tag: 'memory', data: error });
 
-      // ? e5-base calibration (2026-12-13): direct relevant questions
-      // ? scored 0.82 to 0.84, irrelevant up to 0.79. The old e5-small cut
-      // ? of 0.85 would keep nothing at all on this model.
+      // ? e5-base calibration: relevant scored 0.82 to 0.84, irrelevant up to 0.79.
       memories = candidates.filter((candidate) => candidate.similarity >= 0.81).slice(0, 5);
     }
 
@@ -241,11 +212,8 @@ export class Brain {
         ]
       : [];
 
-    // ? The soul is the whole persona prompt, XML sections and
-    // ? examples included, and the output contract lives inside
-    // ? it once. Engine context the soul cannot know, language
-    // ? and recalled memory, goes in a second system message
-    // ? instead of being appended to the persona.
+    // ? The soul is the whole persona prompt, contract included. Engine context
+    // ? (language, memory) goes in a second system message, never appended to it.
     const contextPrompt = [
       '<context>',
       `Your primary language is ${this.character.language}. Speak it by default.`,
@@ -259,12 +227,7 @@ export class Brain {
     ].join('\n');
 
     try {
-      // ? Sampling restored from the original maay-ai persona call
-      // ? (temperature 0.85, topP 0.95, frequencyPenalty 0.3,
-      // ? presencePenalty 0.2). The old maxTokens cap of 250 stays
-      // ? out on purpose: the old contract was thought plus speech,
-      // ? the current one adds text, and a cap that truncates the
-      // ? JSON mid-reply fails the turn into silence.
+      // ? No maxTokens cap: truncating the JSON mid-reply would fail the turn.
       const result = await this.llm.complete(
         [
           {
@@ -278,8 +241,7 @@ export class Brain {
           ...history,
           {
             role: 'user',
-            // ? No <from> tag means the owner talking directly,
-            // ? the convention the persona examples teach.
+            // ? No <from> tag means the owner, as the persona examples teach.
             content: message.author.isOwner ? message.text : `<from>${message.author.displayName}</from>: ${message.text}`,
           },
         ],
@@ -312,10 +274,7 @@ export class Brain {
           at: new Date(),
         });
 
-        // ? Extraction sees the chat text, the full reply as posted.
-        // ? Speech is the same reply cleaned for synthesis, so it
-        // ? carries nothing extra to learn and drops tone markers
-        // ? that can matter. Thought never reaches extraction.
+        // ? Extraction sees the posted text; thought never reaches it.
         if (message.author.isOwner) {
           void this.learn(message, parsed.text);
         }
@@ -336,9 +295,7 @@ export class Brain {
     }
   }
 
-  // ? Extraction first, then the reflection trigger counts what extraction
-  // ? just stored. Both swallow their own failures, so learning never
-  // ? breaks the conversation.
+  // ? Extraction first so reflection counts new memories; both swallow failures.
   private async learn(message: IncomingMessage, text: string): Promise<void> {
     await this.extractor.extract({ message, text });
     await this.reflector.maybeReflect();

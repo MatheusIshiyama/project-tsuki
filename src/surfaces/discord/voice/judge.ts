@@ -8,13 +8,8 @@ const decisionSchema = z.object({
   complete: z.boolean(),
 });
 
-// ? The endpoint judge: one cheap LLM call that decides whether the
-// ? speaker finished their thought or is likely to continue. A closed
-// ? question or command is complete. A trailing conjunction, an open
-// ? list, or a clause that clearly needs its second half is not. The
-// ? prompt is generic and language aware; no character or owner names,
-// ? so the sample character gets the same behavior. Any failure
-// ? throws, and the aggregator falls back to flushing on the timer.
+// ? One cheap LLM call decides if the speaker finished. Failure throws
+// ? and the aggregator falls back to the timer.
 export function createEndpointJudge(options: EndpointJudgeOptions): EndpointJudge {
   const llm = options.llm;
 

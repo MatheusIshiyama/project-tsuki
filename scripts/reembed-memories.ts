@@ -3,10 +3,8 @@ import { join } from 'node:path';
 import { reembedMemories } from '@/memory/long-term/reembed';
 import { LocalEmbeddingProvider } from '@/providers/embedding/local';
 
-// ? One-shot migration for an embedding model change. Reads RUNTIME_PATH
-// ? directly instead of the full env schema, so it runs without Discord or
-// ? LLM secrets. Stop the bot first, and copy the long-term memory folder
-// ? somewhere safe before running it.
+// ? Reads RUNTIME_PATH directly so it runs without Discord or LLM secrets.
+// ? Stop the bot and back up long-term memory before running.
 async function main(): Promise<void> {
   const runtimePath = process.env.RUNTIME_PATH ?? 'runtime';
 

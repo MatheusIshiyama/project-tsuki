@@ -9,13 +9,11 @@ the project measures 1.83x realtime generation with 460ms to first
 audio for the 1.7B model on an RTX 4060 Windows. Treat other cards
 as unproven until measured there.
 
-This is the only voice service in the repo. An earlier service on
-the official package was removed by decision after live tests: the
-faster path is the proven one, it serves local fine-tuned
-checkpoints, and one service is one contract to maintain. Cold
-subtalker sampling, only available in the official package, was
-tested live and discarded, it did not fix accent drift and colder
-settings robotized the voice and lost the clone.
+This is the only voice service in the repo: it serves local
+fine-tuned checkpoints, and one service is one contract to
+maintain. Cold subtalker sampling is not available here; colder
+settings robotize the voice and lose the clone, without fixing
+accent drift.
 
 The service binds `127.0.0.1:8765` by default. Character folder
 convention: `voice.mp3` plus `voice.txt` with the exact transcript
@@ -182,8 +180,8 @@ file in this folder (copy `.env.example` to `.env` and edit):
 - `QWEN_ATTN`: attention implementation, `sdpa` (default),
   `eager`, or `flash_attention_2`. `auto` is not accepted here.
 - `QWEN_TEMPERATURE`: talker sampling temperature, default
-  `0.75`. With a local fine-tuned checkpoint, colder held
-  identity better in live tests; see Custom checkpoint below.
+  `0.75`. With a local fine-tuned checkpoint, colder can hold
+  identity better; see Custom checkpoint below.
 - `QWEN_MODEL_ID`: standalone testing only, a local fine-tuned
   Base checkpoint folder or a Hugging Face model id with the same
   architecture. The normal path is a `voice-model/` folder in the
@@ -252,8 +250,8 @@ Hugging Face model id. An engine configure never uses it: the
 character voice-model wins, and without one she clones on the
 stock Base model.
 
-Temperature 0.5 is the value that held identity through a long
-reply with a fine-tuned checkpoint in live tests. The default
+Temperature 0.5 held identity through long replies with a
+fine-tuned checkpoint. The default
 stays 0.75 because a zero-shot clone can sound flat when colder;
 tune by ear for your checkpoint. To keep 0.5 without typing it
 in the terminal on every start, set `QWEN_TEMPERATURE="0.5"` in

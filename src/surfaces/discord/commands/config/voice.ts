@@ -2,10 +2,8 @@ import { ChannelType, MessageFlags, SlashCommandSubcommandBuilder } from 'discor
 
 import type { DiscordSubcommand } from '@/surfaces/discord/types';
 
-// ? The explicit half of auto-join: voice channels registered here summon
-// ? her in any guild, not only at home. Registration is owner-only through
-// ? the /config gate, and the text channel where add ran is where she
-// ? answers when she follows him into that voice channel.
+// ? Registered voice channels summon her in any guild; the text channel
+// ? stored here is where she answers. Registration is owner-only.
 export const configVoiceSubcommand: DiscordSubcommand = {
   data: new SlashCommandSubcommandBuilder()
     .setName('voice')
@@ -53,8 +51,7 @@ export const configVoiceSubcommand: DiscordSubcommand = {
     if (action === 'remove') {
       const removed = context.voiceChannels.remove('discord', channel.id);
 
-      // ? Removing the registration while she is listening there ends the
-      // ? session now, not at the next voice state change.
+      // ? Removing the registration ends a live session there now.
       const left = removed && context.voice.sessionVoiceChannelId(interaction.guildId) === channel.id;
 
       if (left) context.voice.leave(interaction.guildId);

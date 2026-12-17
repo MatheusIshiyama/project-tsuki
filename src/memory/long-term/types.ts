@@ -27,9 +27,7 @@ export interface ReembedMemoriesOptions {
   directoryPath: string;
   embedding: EmbeddingProvider;
 
-  // ? Re-embed even when dimensions already match. Needed after a model
-  // ? or dtype change that keeps the vector size, which the dimension
-  // ? guard cannot see.
+  // ? Needed after a model change that keeps the vector size, invisible to the guard.
   force?: boolean;
 }
 

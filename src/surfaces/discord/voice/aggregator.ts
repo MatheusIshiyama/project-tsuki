@@ -4,21 +4,8 @@ import { needsEndpointJudge } from '@/surfaces/discord/voice/needs-endpoint-judg
 import type { STTUtterance } from '@/providers/speech-to-text/types';
 import type { UtteranceAggregator, UtteranceAggregatorOptions } from '@/surfaces/discord/voice/types';
 
-// ? Buffers finished utterances spoken as one thought and flushes them
-// ? joined as a single message. There is no cap on how many parts a
-// ? thought may have: counting chunks punishes exactly the long,
-// ? detailed explanation aggregation exists to protect. Instead, a
-// ? pure gate reads the buffered text first. A clearly complete
-// ? short thought flushes after a fast quiet window with no judge
-// ? call, which keeps short commands fast. Ambiguous text waits
-// ? the full quiet window, then an endpoint judge, a cheap LLM
-// ? call, decides whether the speaker finished or is likely to
-// ? continue. Complete flushes at once. Incomplete waits another
-// ? window; if nothing new arrives in it, he stopped, so it
-// ? flushes without judging again. Hard caps on total wait and
-// ? judge calls, plus a timer fallback when the judge
-// ? fails, mean aggregation can delay an answer but never swallow one.
-// ? Clock and timers are injectable for tests.
+// ? Buffers utterances into one thought. A gate flushes clearly complete
+// ? short text fast; ambiguous text gets a judge. Caps never swallow it.
 export class VoiceUtteranceAggregator implements UtteranceAggregator {
   private readonly options: UtteranceAggregatorOptions;
   private buffer: STTUtterance[] = [];
@@ -53,12 +40,8 @@ export class VoiceUtteranceAggregator implements UtteranceAggregator {
     this.scheduleEvaluation();
   }
 
-  // ? He started speaking again before the window closed. Push the
-  // ? decision out by a full quiet window, still bounded by the
-  // ? cap, even when the buffered text looked complete. Speaking
-  // ? again is the strongest signal the thought continues, so the
-  // ? fast window never applies here. Evaluate may still skip the
-  // ? judge if nothing new lands.
+  // ? Speaking again means the thought continues: push the decision out
+  // ? by a full quiet window, never the fast one.
   notePartial(): void {
     if (this.buffer.length === 0) return;
 
@@ -120,10 +103,6 @@ export class VoiceUtteranceAggregator implements UtteranceAggregator {
     const text = this.buffer.map((part) => part.text).join(' ');
     const reason = needsEndpointJudge(text);
 
-    // ? Clearly complete: the gate already decided, so flushing
-    // ? here saves the judge call entirely. The log line is the
-    // ? proof next to the turn latency line, where judge time
-    // ? stays at zero on this path.
     if (!reason) {
       logger.info(`Endpoint gate: clearly complete, skipping judge, ${parts} part(s) buffered`, { tag: 'voice' });
 
@@ -159,8 +138,7 @@ export class VoiceUtteranceAggregator implements UtteranceAggregator {
       { tag: 'voice' },
     );
 
-    // ? New speech arrived while judging. That add already scheduled a
-    // ? fresh quiet window, so this decision is stale.
+    // ? New speech already rescheduled, so this decision is stale.
     if (generation !== this.generation) return;
 
     if (complete || this.judgeCalls >= this.options.maxJudgeCalls) {
@@ -169,18 +147,12 @@ export class VoiceUtteranceAggregator implements UtteranceAggregator {
       return;
     }
 
-    // ? Incomplete: wait once more. A new utterance reschedules through
-    // ? add; silence through this window means he stopped mid-thought,
-    // ? so flush what exists instead of judging the same text again.
+    // ? Incomplete: wait once more; silence then means flush as is.
     this.schedule(this.options.incompleteWaitMs, () => this.flush());
   }
 
-  // ? The gate picks the window: fast for a clearly complete short
-  // ? thought, full for anything ambiguous enough to judge. A new
-  // ? part re-reads the joined text, so a thought that grows past
-  // ? the fast shape falls back to the full window on its own.
-  // ? Without a judge there is no call to skip, so timer-only
-  // ? aggregation keeps the full window and its joining behavior.
+  // ? The gate picks the window: fast for clearly complete short text,
+  // ? full otherwise. Without a judge, always the full window.
   private scheduleEvaluation(): void {
     const text = this.buffer.map((part) => part.text).join(' ');
     const delayMs =

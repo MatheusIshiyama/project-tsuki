@@ -6,9 +6,8 @@ import { decideVoiceAutoJoin } from '@/surfaces/discord/voice/policy';
 import type { DiscordContext } from '@/surfaces/discord/types';
 import type { VoiceFollowInput } from '@/surfaces/discord/voice/types';
 
-// ? An explicit /config voice registration is more specific than home,
-// ? so its text channel wins over workspace main when both apply. Null
-// ? means neither applies, so she never auto-joins.
+// ? An explicit registration is more specific than home, so its text
+// ? channel wins. Null means she never auto-joins.
 export function resolveAnswerChannelId(
   registeredTextChannelId: string | null | undefined,
   workspaceMainChannelId: string | null | undefined,
@@ -16,13 +15,8 @@ export function resolveAnswerChannelId(
   return registeredTextChannelId ?? workspaceMainChannelId ?? null;
 }
 
-// ? She follows the owner into voice where he defined: any voice channel
-// ? registered with /config voice, in any guild, answering in the text
-// ? channel stored with the registration; and at home, a guild with a
-// ? registered workspace, answering in main. Everywhere else, visiting a
-// ? public server never summons her. Shared by the VoiceStateUpdate
-// ? event and the boot scan, which replays the same decision with no
-// ? old channel after a restart.
+// ? She follows the owner only into registered voice channels and the
+// ? home workspace. Shared by the event path and the boot scan.
 export function applyVoiceFollow(context: DiscordContext, input: VoiceFollowInput): void {
   const guild = input.guild;
   const workspace = context.workspaces.get('discord', guild.id);

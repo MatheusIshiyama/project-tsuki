@@ -275,8 +275,6 @@ describe('OpenRouterProvider sampling parameters', () => {
     const plain = bodyAt(bodies, 2);
     const later = bodyAt(bodies, 3);
 
-    // ? The plain fallback drops only the extras and the format.
-    // ? Temperature, the token cap and reasoning survive it.
     expect(plain.response_format).toBeUndefined();
     expect(plain.top_p).toBeUndefined();
     expect(plain.frequency_penalty).toBeUndefined();
@@ -285,8 +283,7 @@ describe('OpenRouterProvider sampling parameters', () => {
     expect(plain.max_tokens).toBe(500);
     expect(plain.reasoning).toEqual({ effort: 'low' });
 
-    // ? The format was never proven guilty, so the next turn asks
-    // ? for it again, minus the remembered penalties, in one go.
+    // ? The format was never proven guilty, so the next turn asks for it again.
     expect(later.response_format).toBeDefined();
     expect(later.frequency_penalty).toBeUndefined();
     expect(later.presence_penalty).toBeUndefined();

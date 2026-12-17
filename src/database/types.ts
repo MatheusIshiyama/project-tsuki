@@ -41,9 +41,7 @@ export interface Workspace {
   updatedAt: string;
 }
 
-// ? topicsChannelId and auditChannelId are optional on purpose: leaving one out
-// ? keeps whatever is already saved, so they can be filled in later without
-// ? restating the rest. Passing null clears it.
+// ? Optional: omitting keeps the saved value, null clears it.
 export interface SetWorkspace {
   surface: string;
   guildId: string;
@@ -91,8 +89,7 @@ export interface WorkspaceThread {
   updatedAt: string;
 }
 
-// ? summary is optional on purpose: leaving it out keeps the saved one, so
-// ? updating the purpose never wipes a closing summary. Passing null clears it.
+// ? Optional: omitting keeps the saved summary, null clears it.
 export interface SetWorkspaceThread {
   surface: string;
   threadId: string;

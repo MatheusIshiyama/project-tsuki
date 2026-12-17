@@ -64,9 +64,7 @@ describe('needsEndpointJudge', () => {
     expect(needsEndpointJudge('   ')).toBe('fragment');
   });
 
-  // ? pt-BR is the behavior under test here: trailing words,
-  // ? hesitation, discourse openers, commands and acknowledgments
-  // ? in the language he actually speaks to her.
+  // ? pt-BR is the behavior under test in this block.
   it('skips the judge for a short complete pt-BR question and command', () => {
     expect(needsEndpointJudge('Que horas são?')).toBeNull();
     expect(needsEndpointJudge('Como você tá?')).toBeNull();

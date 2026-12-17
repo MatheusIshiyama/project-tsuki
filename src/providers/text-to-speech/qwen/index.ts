@@ -14,13 +14,10 @@ import type {
 
 const DEFAULT_TIMEOUT_MS = 60_000;
 
-// ? First configure may download about 4 GB of weights, so it gets a
-// ? long leash. Later configures answer from cache in seconds.
+// ? First configure may download about 4 GB of weights.
 const CONFIGURE_TIMEOUT_MS = 600_000;
 
-// ? The service starts unconfigured and loads no model until the
-// ? engine configures it, so health has three states: unconfigured
-// ? (waiting), loading (weights downloading or loading), ok (ready).
+// ? Health states: unconfigured (waiting), loading, ok (ready).
 const healthSchema = z.object({
   status: z.enum(['ok', 'unconfigured', 'loading']),
   model: z.string().nullable(),
@@ -36,13 +33,6 @@ const configureSchema = z.object({
   mode: z.enum(['default', 'clone']),
 });
 
-// ? Talks HTTP to the optional local Qwen3-TTS service in
-// ? services/qwen-tts-faster. The service starts with no model loaded; the
-// ? engine configures it at bootstrap with the character voice
-// ? reference and voice model when she has them, or the default
-// ? voice when she does not, and the right model loads once and
-// ? stays warm. Without the service running, configure throws and
-// ? voice replies stay text.
 export class QwenTTSProvider implements TTSProvider {
   readonly name = 'qwen';
 
@@ -53,14 +43,11 @@ export class QwenTTSProvider implements TTSProvider {
 
   private readonly options: QwenTTSOptions;
 
-  // ? Last configure the engine asked for, kept so a service that
-  // ? restarted after the bot can be reconfigured on a 409 without
-  // ? restarting the bot too.
+  // ? Kept so a restarted service can be reconfigured on a 409.
   private lastConfigure: TTSConfigureOptions | null = null;
 
-  // ? Configure runs in the background at boot so the bot is ready
-  // ? before warmup ends. Synthesize waits on this instead of racing
-  // ? an unconfigured service into a 409.
+  // ? Boot configure runs in background; synthesize waits on this
+  // ? instead of racing an unconfigured service into a 409.
   private configurePromise: Promise<TTSConfigureResult> | null = null;
 
   constructor(options: QwenTTSOptions) {
@@ -81,15 +68,11 @@ export class QwenTTSProvider implements TTSProvider {
     }
   }
 
-  // ? True when the service answers health at all, even while
-  // ? unconfigured or loading. Autostart uses this to decide
-  // ? whether a service already exists; health() means ready.
+  // ? Answers health at all, even unconfigured; health() means ready.
   async reachable(): Promise<boolean> {
     return (await this.probeInfo()).reachable;
   }
 
-  // ? Reachable plus who owns the service, so autostart can tell a
-  // ? manual service from one whose bot already died.
   async probeInfo(): Promise<{ reachable: boolean; parentPid: number | null }> {
     try {
       const response = await this.request('/health', { method: 'GET' }, 2_000);
@@ -157,10 +140,8 @@ export class QwenTTSProvider implements TTSProvider {
   }
 
   async synthesize(options: SynthesizeOptions): Promise<SynthesizedAudio> {
-    // ? Voice may still be warming up from a non-blocking boot. Wait
-    // ? for configure instead of synthesizing into a 409. A failed
-    // ? configure falls through to the attempt below, which surfaces
-    // ? the real error or reconfigures on 409 as before.
+    // ? Wait out boot warmup; a failed configure falls through so the
+    // ? attempt below surfaces the real error or reconfigures on 409.
     if (this.configurePromise) await this.configurePromise.catch(() => undefined);
 
     const startedAt = Date.now();
@@ -169,10 +150,8 @@ export class QwenTTSProvider implements TTSProvider {
 
     if (first.status !== 409 || !this.lastConfigure) return this.finishSynthesize(first, startedAt);
 
-    // ? 409 means the service restarted after the bot and lost its
-    // ? configuration. Reconfigure once with the same character
-    // ? voice and retry once. A second 409 surfaces as an error,
-    // ? never a loop.
+    // ? 409: service restarted and lost config. Reconfigure and retry
+    // ? once; a second 409 is an error, never a loop.
     await this.configureOnce(this.lastConfigure);
 
     const second = await this.synthesizeOnce(options);

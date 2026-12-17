@@ -140,7 +140,6 @@ describe('MemoryReflector', () => {
     });
     expect(prompts).toHaveLength(0);
 
-    // ? No bucket reflected, so the trigger clock must not advance.
     await expect(readFile(join(directory, 'memory', 'reflection-state.json'), 'utf-8')).rejects.toThrow();
   });
 
@@ -227,8 +226,7 @@ describe('MemoryReflector', () => {
 
     store.memories = [...personal, ...publicMemories];
 
-    // ? Personal bucket first: the model tries to cite public evidence.
-    // ? Public bucket second: it cites its own evidence and succeeds.
+    // ? Personal bucket cites public evidence; public bucket cites its own.
     responses = [
       addOperation(
         publicMemories.map((item) => item.id),
@@ -326,7 +324,6 @@ describe('MemoryReflector', () => {
 
     expect(report).toMatchObject({ ran: true, pendingCount: 10, created: 1 });
 
-    // ? The reflection just created does not count toward the next trigger.
     const after = await reflector.maybeReflect();
 
     expect(after).toMatchObject({ ran: false, pendingCount: 0 });
@@ -355,8 +352,6 @@ describe('MemoryReflector', () => {
     expect(report?.buckets[0]).toMatchObject({ visibility: 'personal', created: 0, error: 'provider down' });
     expect(report?.buckets[2]).toMatchObject({ visibility: 'public', created: 1, error: null });
 
-    // ? State advanced despite the failure: evidence stays in the pool for
-    // ? the next pass, instead of retrying on every single message.
     const after = await reflector.maybeReflect();
 
     expect(after).toMatchObject({ ran: false, pendingCount: 0 });

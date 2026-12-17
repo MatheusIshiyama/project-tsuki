@@ -1,7 +1,6 @@
 export interface OpenRouterOptions {
   apiKey: string;
 
-  // ? Injectable for tests.
   fetchFn?: OpenRouterFetch;
 }
 

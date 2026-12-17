@@ -24,11 +24,8 @@ const characterConfigSchema = z.object({
   }),
 });
 
-// ? The voice reference lives with the character: voice.mp3 plus
-// ? voice.txt holding the exact transcript, beside soul.md and
-// ? character.json. Both present clones that voice, neither uses the
-// ? provider default, and half a pair is a warning, not a crash,
-// ? because the files are optional setup, not identity.
+// ? voice.mp3 plus voice.txt (exact transcript) in the character folder clone
+// ? that voice. Half a pair warns instead of crashing: the files are optional.
 async function loadVoiceReference(path: string): Promise<VoiceReferenceResult> {
   const audioPath = resolve(join(path, 'voice.mp3'));
   const transcriptPath = join(path, 'voice.txt');
@@ -60,16 +57,8 @@ async function loadVoiceReference(path: string): Promise<VoiceReferenceResult> {
   return { reference: { audioPath, transcript: transcript.trim() }, warning: null };
 }
 
-// ? The fine-tuned voice model lives with the character too, as a
-// ? voice-model/ folder holding a merged Base-format checkpoint,
-// ? beside voice.mp3 and voice.txt. No config points at it: the
-// ? folder being there is the opt-in, same convention as the
-// ? reference pair. Absent means the stock Base model clones her.
-// ? Present but incomplete is a warning and the stock model, not a
-// ? crash, because weights are optional setup, not identity. The
-// ? service validates again at configure time; this check exists
-// ? so a half-copied folder is caught at bootstrap with a clear
-// ? message instead of a model load error minutes later.
+// ? A voice-model/ folder in the character folder is the opt-in, no config
+// ? points at it. Incomplete warns and falls back to stock, caught at bootstrap.
 async function loadVoiceModel(path: string): Promise<VoiceModelResult> {
   const modelPath = resolve(join(path, 'voice-model'));
   const info = await stat(modelPath).catch(() => null);
@@ -124,10 +113,8 @@ export async function loadCharacter(path: string): Promise<Character> {
   const config = characterConfigSchema.parse(JSON.parse(configRaw));
   const [voice, model] = await Promise.all([loadVoiceReference(path), loadVoiceModel(path)]);
 
-  // ? A voice model only replaces the Base model the reference
-  // ? clones on. Without the reference pair she speaks with the
-  // ? default preset voice and the model would silently do
-  // ? nothing, so say so instead of letting it look broken.
+  // ? The model only applies in clone mode; without the reference pair it would
+  // ? silently do nothing, so warn instead of letting it look broken.
   const voiceModelWarning =
     model.warning ??
     (model.modelPath && !voice.reference

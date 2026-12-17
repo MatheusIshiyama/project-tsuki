@@ -18,8 +18,6 @@ describe('resolveAnswerChannelId', () => {
 });
 
 describe('boot recovery decision', () => {
-  // ? The boot scan replays the follow decision with no old channel and
-  // ? no session, exactly like the owner just entered voice.
   const boot = {
     autoJoinEnabled: true,
     memberId: 'owner-1',

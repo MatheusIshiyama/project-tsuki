@@ -10,10 +10,8 @@ export class STTError extends Error {
   }
 }
 
-// ? The surface feeds every provider the same audio: Discord native
-// ? 48 kHz stereo signed 16-bit little-endian PCM, in chunks as they
-// ? arrive. Providers convert internally to whatever they need, so the
-// ? surface never knows if the other side is streaming or batch.
+// ? Providers always receive Discord native 48 kHz stereo s16le PCM and
+// ? convert internally, so surfaces stay agnostic to streaming vs batch.
 export interface STTAudioFormat {
   sampleRate: number;
   channels: number;
@@ -22,11 +20,8 @@ export interface STTAudioFormat {
 export interface STTUtterance {
   text: string;
 
-  // ? Milliseconds from end of speech to final transcript, when the
-  // ? provider can measure it.
   latencyMs?: number;
 
-  // ? Billed audio duration in seconds, when the provider reports usage.
   usageSeconds?: number;
 }
 
@@ -37,8 +32,7 @@ export type STTPartialHandler = (text: string) => void;
 export type STTErrorHandler = (error: STTError) => void;
 
 export interface STTSessionOptions {
-  // ? BCP-47 or plain language code, for example pt-BR or pt. Providers
-  // ? normalize it to whatever their API expects.
+  // ? BCP-47 or plain code (pt-BR, pt); providers normalize it.
   language: string;
 
   // ? Context hint, usually the character name, so proper nouns survive.
@@ -49,10 +43,8 @@ export interface STTSessionOptions {
   onError?: STTErrorHandler;
 }
 
-// ? One listening session. Audio goes in continuously; finished
-// ? utterances come out through onUtterance, in speaking order. Turn
-// ? detection belongs to the provider: server VAD for streaming APIs,
-// ? silence cutting inside a batch adapter, local VAD later.
+// ? Audio goes in continuously; utterances come out in speaking order.
+// ? Turn detection belongs to the provider, not the surface.
 export interface STTSession {
   sendAudio(chunk: Buffer): void;
 

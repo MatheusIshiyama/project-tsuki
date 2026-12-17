@@ -1,20 +1,14 @@
 import type { Mode } from '@/core/types';
 
-// ? Short-term memory
-
 export interface ConversationTurn {
   role: 'user' | 'assistant';
   authorName: string | null;
 
-  // ? User turns only: the owner replays raw, anyone else replays
-  // ? wrapped in a <from> tag, the convention the persona
-  // ? examples teach. Absent on assistant and older turns.
+  // ? User turns only; absent on assistant and older turns.
   isOwner?: boolean;
   text: string;
 
-  // ? Assistant turns only: the spoken version beside the posted
-  // ? text, so history replay teaches both fields. The private
-  // ? thought is never stored. Absent on user and older turns.
+  // ? Assistant turns only. The private thought is never stored.
   speech?: string | null;
   at: Date;
 }
@@ -24,8 +18,6 @@ export interface ShortTermMemoryOptions {
   maxTurns: number;
   ttlMs: number;
 }
-
-// ? Long-term memory
 
 export type MemoryKind = 'fact' | 'episode' | 'preference' | 'reflection';
 

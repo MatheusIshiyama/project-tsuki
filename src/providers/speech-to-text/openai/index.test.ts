@@ -38,7 +38,6 @@ class FakeSocket implements OpenAISocket {
   }
 
   ping(): void {
-    // ? No-op in tests.
   }
 
   on(event: string, listener: (arg: never) => void): void {

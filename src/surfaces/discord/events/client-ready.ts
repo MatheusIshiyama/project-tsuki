@@ -5,11 +5,8 @@ import { applyVoiceFollow } from '@/surfaces/discord/voice/follow';
 
 import type { DiscordEvent } from '@/surfaces/discord/types';
 
-// ? Boot recovery: auto-join is event driven, so a restart while the
-// ? owner is already in voice fires no VoiceStateUpdate and she would
-// ? neither join nor leave when he exits. On ready, scan every guild
-// ? voice state cache for the owner and replay the same follow decision
-// ? the event would have made, with no old channel.
+// ? Boot recovery: a restart while the owner is already in voice fires
+// ? no VoiceStateUpdate, so replay the follow decision on ready.
 export const clientReadyEvent: DiscordEvent = {
   name: Events.ClientReady,
 

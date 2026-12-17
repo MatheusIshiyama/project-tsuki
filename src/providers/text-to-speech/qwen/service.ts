@@ -12,9 +12,8 @@ import type {
   QwenServiceSupervisorOptions,
 } from '@/providers/text-to-speech/qwen/types';
 
-// ? First start may sync the Python environment, so waiting for the
-// ? health endpoint gets two minutes before giving up. Model weights
-// ? download later, inside configure, with its own long timeout.
+// ? First start may sync the Python environment; model download
+// ? happens later in configure, with its own timeout.
 const DEFAULT_WAIT_TIMEOUT_MS = 120_000;
 const DEFAULT_POLL_INTERVAL_MS = 500;
 
@@ -26,13 +25,8 @@ export function decideQwenServiceAutostart(input: QwenServiceAutostartInput): Qw
   return 'start';
 }
 
-// ? Owns the local Qwen3-TTS service process when the engine starts
-// ? it. One command runs bot and voice together: if the service
-// ? already answers health, nothing spawns and shutdown leaves it
-// ? alone. If it does not answer and autostart is on, the engine
-// ? spawns server.py in the service folder, waits for health, and
-// ? stops only that child on shutdown. Any failure here means
-// ? text only replies, never a crash.
+// ? Owns the service only when the engine spawned it; an already
+// ? running service is adopted and left alone. Failures mean text only.
 export class QwenServiceSupervisor {
   private readonly options: QwenServiceSupervisorOptions;
 
@@ -48,11 +42,8 @@ export class QwenServiceSupervisor {
   async ensureRunning(): Promise<boolean> {
     let probe = await this.options.probe();
 
-    // ? A service whose engine parent already died is on its way
-    // ? out: its watchdog exits it within a second. Adopting it
-    // ? here would leave the new bot talking to a corpse, so wait
-    // ? for the port to free and then spawn a fresh one. A manual
-    // ? service has no parent and is never touched.
+    // ? Parent already dead: that service exits within a second, so wait
+    // ? for the port instead of adopting a corpse. Manual starts untouched.
     if (probe.reachable && probe.parentPid !== null && probe.parentPid !== this.ownPid() && !this.pidAlive(probe.parentPid)) {
       this.options.log('Previous voice service is shutting down with its bot. Waiting for the port to free.');
 
@@ -64,10 +55,8 @@ export class QwenServiceSupervisor {
     const decision = decideQwenServiceAutostart({ autostart: this.options.autostart, reachable });
 
     if (decision === 'already-running') {
-      // ? Adoption must never be silent: an orphan from before the
-      // ? watchdog existed looks exactly like a manual start, no
-      // ? parent, and shutdown leaves it alone by design. Say so,
-      // ? so a leftover service is not mistaken for a failed stop.
+      // ? Adoption is logged: a pre-watchdog orphan looks like a manual
+      // ? start and shutdown leaves it running by design.
       this.options.log(
         probe.parentPid === null
           ? 'Voice service already running with no parent bot, adopting it. Shutdown will leave it running. If it is an old orphan, kill it once and restart the bot so the engine spawns its own.'
@@ -113,11 +102,8 @@ export class QwenServiceSupervisor {
 
     this.child = child;
 
-    // ? Last resort, synchronous: tsx watch kills the bot process
-    // ? on Ctrl+C and on file-change restarts before any async
-    // ? shutdown can finish, so the exit hook kills the tree with
-    // ? spawnSync. The service also watches this pid itself and
-    // ? exits alone if even this hook never runs.
+    // ? Synchronous last resort: tsx watch can kill the bot before async
+    // ? shutdown finishes. The pid watchdog covers even this hook missing.
     process.once('exit', () => this.stopSync());
 
     let exited = false;
@@ -149,8 +135,7 @@ export class QwenServiceSupervisor {
     return true;
   }
 
-  // ? Stops only the child this supervisor spawned. A service that
-  // ? was already running before the bot is never touched.
+  // ? Stops only the child this supervisor spawned.
   async stop(): Promise<void> {
     const child = this.child;
 
@@ -163,8 +148,7 @@ export class QwenServiceSupervisor {
     this.options.log('Voice service stopped with the bot.');
   }
 
-  // ? Synchronous stop for signal and exit paths, where awaiting
-  // ? anything means the watcher kills us first.
+  // ? Synchronous, for exit paths where awaiting means being killed first.
   stopSync(): void {
     const child = this.child;
 
@@ -223,21 +207,14 @@ export class QwenServiceSupervisor {
   }
 }
 
-// ? Python on Windows otherwise writes in the machine codepage, so
-// ? accented log lines arrived broken. Force UTF-8 at the source,
-// ? whatever the console codepage says.
+// ? Force UTF-8: Windows Python otherwise uses the machine codepage.
 export function qwenServiceEnv(
   env: NodeJS.ProcessEnv = process.env,
   servicePath?: string,
   platform: NodeJS.Platform = process.platform,
 ): NodeJS.ProcessEnv {
-  // ? Manual start goes through uv run, which sets VIRTUAL_ENV to
-  // ? the service venv and puts its Scripts folder first on PATH.
-  // ? The direct venv Python spawn must present the same context,
-  // ? or anything in the model import chain looking up a helper
-  // ? binary or resolving DLLs through PATH sees the bot shell
-  // ? instead of the service environment. Only when the venv
-  // ? exists: before the first sync uv run owns creating it.
+  // ? Present the venv context uv run would set, or helper binaries and
+  // ? DLL lookup see the bot shell. Only once the venv exists.
   const venvPath = servicePath ? join(servicePath, '.venv') : null;
   const venvBin = venvPath ? join(venvPath, platform === 'win32' ? 'Scripts' : 'bin') : null;
   const venvReady = venvPath !== null && venvBin !== null && existsSync(venvBin);
@@ -247,33 +224,17 @@ export function qwenServiceEnv(
       ? { VIRTUAL_ENV: venvPath, PATH: env.PATH ? `${venvBin}${pathDelimiter}${env.PATH}` : venvBin }
       : {};
 
-  // ? TSUKI_PARENT_PID arms the service watchdog: if this bot dies
-  // ? without running any shutdown, the service sees the parent
-  // ? gone and exits instead of orphaning on the port.
-  // ? TSUKI_WATCH_PID is the process that spawned the bot, tsx
-  // ? watch under pnpm dev. Ctrl+C in cmd can end the batch job
-  // ? and the watcher while the bot itself survives orphaned and
-  // ? no SIGINT handler runs, so the service also exits when the
-  // ? watcher is gone. The service polls both pids every half
-  // ? second, which bounds how long an orphan can outlive the
-  // ? bot or the watcher. In production the parent is the shell
-  // ? or supervisor, and its
-  // ? death means the bot should not keep the voice either.
+  // ? Watchdog pids: service exits if bot or its watcher (tsx watch)
+  // ? dies, since Ctrl+C can orphan the bot with no handler running.
   return {
     ...env,
     PYTHONUTF8: '1',
     PYTHONIOENCODING: 'utf-8',
 
-    // ? Service output is a pipe, and Python block-buffers prints
-    // ? to a pipe: without this its log lines arrive in bursts
-    // ? minutes later, or never during a hang, which is exactly
-    // ? when they are needed. Unbuffered, every line is live.
+    // ? Python block-buffers prints to a pipe; unbuffered keeps logs live.
     PYTHONUNBUFFERED: '1',
 
-    // ? Progress bars write carriage-return updates to stderr,
-    // ? hundreds of them while weights load. In a pipe nobody
-    // ? watches them, they only churn the log path, so the child
-    // ? runs with them off. Stage prints carry the same signal.
+    // ? Progress bars only churn the log pipe; stage prints carry signal.
     TQDM_DISABLE: '1',
     ...venvEnv,
     TSUKI_PARENT_PID: String(process.pid),
@@ -281,20 +242,8 @@ export function qwenServiceEnv(
   };
 }
 
-// ? Spawn the venv Python directly when it exists. uv run puts
-// ? two wrappers between the bot and the server on Windows, uv
-// ? itself and the venv launcher, and every wrapper is another
-// ? process the kill tree has to reach on shutdown, besides
-// ? ignoring Ctrl+C by design.
-// ? uv still owns installation: the first start, with no venv
-// ? yet, goes through uv run so it syncs the environment, and
-// ? every start after that is direct.
-// ? QWEN_TTS_SERVICE_PATH is relative to the project root, the
-// ? folder holding package.json, never to whatever directory the
-// ? bot happened to start from. A relative spawn command is
-// ? resolved by Windows against the child cwd, which doubled the
-// ? service folder and failed with ENOENT, so every path handed
-// ? to spawn is absolute from here on.
+// ? Direct venv Python avoids uv wrappers; uv run only for first sync.
+// ? Spawn paths stay absolute: Windows resolves relative ones vs child cwd.
 export function resolveQwenServicePath(servicePath: string, projectRoot: string = process.cwd()): string {
   if (isAbsolute(servicePath)) return servicePath;
 
@@ -316,15 +265,8 @@ export function qwenServiceCommand(
   return { command: 'uv', args: ['run', serverPath] };
 }
 
-// ? Decodes a byte stream as UTF-8 lines. StringDecoder holds a
-// ? multi-byte character split across chunks instead of mangling it
-// ? into replacement characters. Carriage return is a boundary
-// ? too: progress bars redraw with \r and no \n for hundreds of
-// ? updates while weights load, and holding them all as one
-// ? partial line grows the buffer without bound and hides the
-// ? output until a newline finally arrives. Both streams are
-// ? drained from spawn either way, this keeps the tail bounded
-// ? by the longest single line.
+// ? StringDecoder holds split multi-byte chars; CR is a boundary too,
+// ? or progress redraws grow one unbounded partial line.
 export function createUtf8LineDecoder(onLine: (line: string) => void): (chunk: Buffer) => void {
   const decoder = new StringDecoder('utf8');
 
@@ -346,26 +288,13 @@ export function qwenServiceSpawnOptions(servicePath: string): QwenServiceSpawnOp
     cwd: servicePath,
     env: qwenServiceEnv(process.env, servicePath),
 
-    // ? Stdin is ignored, never a pipe: with stdin as a pipe the
-    // ? bot held open, configure wedged inside the model load
-    // ? chain before weights loaded, while the same service
-    // ? started manually in a terminal configured in seconds.
-    // ? Reading that pipe on a raw fd did not cure it, so no
-    // ? stdin reader exists in the child at all and nothing in
-    // ? the load chain can block on stdin. Shutdown does not
-    // ? depend on it: the supervisor kills the tree synchronously
-    // ? on exit, and the service pid watchdog, polling the bot
-    // ? and watcher pids every half second, exits it alone if
-    // ? the bot is hard-killed with no handler running.
+    // ? Stdin ignored, never a pipe: a held-open pipe wedged model loading.
+    // ? Shutdown relies on tree kill plus the pid watchdog instead.
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   };
 }
 
-// ? Both the venv Python and uv are real executables on Windows
-// ? and Linux, so no shell is needed. Output is piped line by
-// ? line into the bot log with the qwen-tts tag instead of
-// ? writing straight to the terminal.
 function spawnQwenService(servicePath: string): QwenServiceChild {
   const { command, args } = qwenServiceCommand(servicePath);
   const child = spawn(command, args, qwenServiceSpawnOptions(servicePath));
@@ -426,8 +355,7 @@ function spawnQwenService(servicePath: string): QwenServiceChild {
       if (child.exitCode !== null || !child.pid) return;
 
       if (process.platform === 'win32') {
-        // ? Killing the wrapper alone would orphan the Python
-        // ? server, so the whole tree goes down together.
+        // ? Kill the whole tree, or the Python server orphans.
         await new Promise<void>((resolve) => {
           const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
 

@@ -13,16 +13,10 @@ export class OpenRouterProvider implements LLMProvider {
   private readonly apiKey: string;
   private readonly fetchFn: OpenRouterFetch;
 
-  // ? Models that already rejected response_format once. Structured
-  // ? output support is per endpoint, so a cloner model without it
-  // ? should pay the failed request once per process, not per turn.
+  // ? Remember rejections so an unsupported model pays the failed request once.
   private readonly formatUnsupportedModels = new Set<string>();
 
-  // ? Same memory for the sampling extras (top_p and the penalties).
-  // ? The two sets stay separate because the failures are separate:
-  // ? a model can reject the format and accept the penalties, or
-  // ? the other way around, and each downgrade should only drop
-  // ? the part that actually failed.
+  // ? Separate set: format and sampling failures are independent.
   private readonly samplingUnsupportedModels = new Set<string>();
 
   constructor(options: OpenRouterOptions) {
@@ -43,17 +37,8 @@ export class OpenRouterProvider implements LLMProvider {
 
     let response = await this.request(messages, options, format, sampling);
 
-    // ? require_parameters makes every parameter in the request
-    // ? mandatory, so an unsupported format fails loudly (404 when
-    // ? no endpoint supports it, 400 when the endpoint rejects the
-    // ? schema) instead of being silently ignored, and an endpoint
-    // ? without top_p or a penalty fails the same way. A 400 or 404
-    // ? on a request carrying both does not say which part was
-    // ? rejected, so the downgrade drops one part at a time, format
-    // ? first, and only remembers a part as unsupported once a
-    // ? request without it proves the rest works. She answers on
-    // ? whichever shape survives, and later turns go straight to
-    // ? that shape instead of paying the failed requests again.
+    // ? require_parameters makes unsupported parameters fail loudly instead of
+    // ? being ignored. A 400/404 does not say which part failed, so drop one at a time.
     if (format && (response.status === 400 || response.status === 404)) {
       logger.warn(
         `Model ${options.model} rejected response_format (${response.status}), retrying without structured outputs`,
@@ -62,12 +47,8 @@ export class OpenRouterProvider implements LLMProvider {
 
       response = await this.request(messages, options, undefined, sampling);
 
-      // ? Still failing with sampling extras aboard means the format
-      // ? may be innocent and the extras the problem, so the format
-      // ? is only remembered once this retry gets through, or when
-      // ? there were no extras to blame. Either way the next turn
-      // ? tries the format again without the extras before giving
-      // ? up on structured outputs for this model.
+      // ? Only remember the format as unsupported once this retry succeeds, or
+      // ? when there was no sampling aboard to blame instead.
       if (!sampling || (response.status !== 400 && response.status !== 404)) {
         this.formatUnsupportedModels.add(options.model);
       }
@@ -120,10 +101,7 @@ export class OpenRouterProvider implements LLMProvider {
           model: options.model,
           messages,
           temperature: options.temperature,
-          // ? Only when the caller set them and the model has not
-          // ? rejected them, so every other call sends exactly the
-          // ? body it sent before. Checked against undefined, not
-          // ? truthiness, so an explicit 0 still goes out.
+          // ? Checked against undefined, not truthiness, so an explicit 0 goes out.
           ...(sampling && options.topP !== undefined ? { top_p: options.topP } : {}),
           ...(sampling && options.frequencyPenalty !== undefined
             ? { frequency_penalty: options.frequencyPenalty }

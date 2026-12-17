@@ -33,8 +33,7 @@ export const configCommand: DiscordCommand = {
       return;
     }
 
-    // ? reflect is about memory, not this channel, so it also works in DM.
-    // ? channel, show, workspace and voice only make sense inside a server.
+    // ? Reflect is about memory, so it works in DM; the rest need a server.
     if (!interaction.guildId && interaction.options.getSubcommand() !== 'reflect') {
       await interaction.reply({
         content: 'DMs are always personal. Run this in a server channel.',

@@ -1,7 +1,6 @@
 import type { VoiceAutoJoinDecision, VoiceAutoJoinInput } from '@/surfaces/discord/voice/types';
 
-// ? Pure decision for following the owner into voice, kept apart from the
-// ? Discord event so the boundary rules are testable without a client.
+// ? Pure decision, kept apart from the event so it is testable.
 export function decideVoiceAutoJoin(input: VoiceAutoJoinInput): VoiceAutoJoinDecision {
   // ! Her own voice state changes are never a reason to act. Without this,
   // ! joining would trigger the handler that joins.
@@ -9,12 +8,10 @@ export function decideVoiceAutoJoin(input: VoiceAutoJoinInput): VoiceAutoJoinDec
 
   if (input.memberId !== input.ownerId) return { action: 'none' };
 
-  // ? Mute, deafen and stream toggles keep the same channel.
   if (input.oldChannelId === input.newChannelId) return { action: 'none' };
 
   if (!input.newChannelId) {
-    // ? Owner left voice. Disconnect even from a manual session in an
-    // ? unregistered guild: nobody she listens to is there anymore.
+    // ? Owner left: disconnect even a manual session in any guild.
     return input.sessionVoiceChannelId ? { action: 'leave' } : { action: 'none' };
   }
 
@@ -22,8 +19,7 @@ export function decideVoiceAutoJoin(input: VoiceAutoJoinInput): VoiceAutoJoinDec
 
   if (!input.answerChannelId) {
     // ! No registration and no workspace: never auto-join an arbitrary
-    // ! server. If a session is open here and the owner moved away from
-    // ! it, close it instead of following.
+    // ! server; close an open session here instead of following.
     return input.sessionVoiceChannelId ? { action: 'leave' } : { action: 'none' };
   }
 

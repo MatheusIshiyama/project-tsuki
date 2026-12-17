@@ -19,8 +19,7 @@ export class WorkspaceRepository {
     this.db = db;
   }
 
-  // ? Startup has no guild yet, so it lists every registered workspace to
-  // ? log where home is. Everything else works one guild at a time.
+  // ? Startup has no guild yet, so it lists every workspace.
   list(surface: string): Workspace[] {
     return this.db.select().from(workspaces).where(eq(workspaces.surface, surface)).all();
   }
@@ -66,8 +65,7 @@ export class WorkspaceRepository {
     return row;
   }
 
-  // ? Unregisters the pointers only. Channel modes are not touched, so
-  // ? removing a workspace never silently changes memory visibility.
+  // ? Pointers only; modes stay, so visibility never changes silently.
   remove(surface: string, guildId: string): void {
     this.db
       .delete(workspaces)
@@ -185,8 +183,7 @@ export class WorkspaceRepository {
     return row;
   }
 
-  // ? The summary is stored before archiving, so the thread decision
-  // ? survives even if the Discord thread is deleted later.
+  // ? Summary is stored before archiving, so it survives thread deletion.
   archiveThread(surface: string, threadId: string, summary: string | null): WorkspaceThread | undefined {
     const rows = this.db
       .update(workspaceThreads)

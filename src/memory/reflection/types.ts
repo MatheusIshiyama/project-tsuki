@@ -33,8 +33,7 @@ export interface ReflectionReport {
   buckets: ReflectionBucketReport[];
 }
 
-// ? One visibility bucket: evidence, facts and existing reflections that all
-// ? share the same visibility, so nothing crosses a mode boundary.
+// ? All entries share one visibility, so nothing crosses a mode boundary.
 export interface ReflectionBucket {
   visibility: Mode;
   evidence: LongTermMemory[];

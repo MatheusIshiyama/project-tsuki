@@ -1,6 +1,4 @@
-// ? Discord voice arrives as 48 kHz stereo s16le PCM after opus decode.
-// ? Streaming transcription APIs want 24 kHz mono. Downmix and decimate
-// ? by two in code, no ffmpeg anywhere.
+// ? Transcription APIs want 24 kHz mono; convert in code, no ffmpeg.
 
 export const DISCORD_SAMPLE_RATE = 48_000;
 export const DISCORD_CHANNELS = 2;
@@ -12,8 +10,7 @@ export function resampleDiscordToMono24k(pcmStereo: Buffer): Buffer {
   const mono = Buffer.alloc(outputFrames * 2);
 
   for (let frame = 0; frame < outputFrames; frame += 1) {
-    // ? Average the two stereo frames being merged, both channels, so
-    // ? decimation does not alias as harshly as dropping samples.
+    // ? Average merged frames so decimation aliases less than dropping.
     let sum = 0;
 
     for (let offset = 0; offset < 2; offset += 1) {

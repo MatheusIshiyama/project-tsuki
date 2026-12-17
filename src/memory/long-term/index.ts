@@ -222,9 +222,8 @@ export class LanceMemoryStore implements MemoryStore {
       if (name === MEMORIES_TABLE) {
         const table = await connection.openTable(MEMORIES_TABLE);
 
-        // ! Fail loud on a dimension mismatch, before any read or write.
-        // ! Searching would error per message, and adding would silently
-        // ! truncate the new vector to the old size and corrupt the memory.
+        // ! Fail loud before any read or write: adding would silently truncate
+        // ! the new vector to the old size and corrupt the memory.
         const dimensions = await tableVectorDimensions(table);
 
         if (dimensions !== this.embedding.dimensions) {

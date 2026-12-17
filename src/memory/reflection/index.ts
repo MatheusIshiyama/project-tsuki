@@ -69,14 +69,12 @@ export class MemoryReflector {
     this.stateFilePath = options.stateFilePath;
   }
 
-  // ? Forced pass, for the owner command. Bucket failures come back in the
-  // ? report; only store or state failures throw.
+  // ? Bucket failures come back in the report; only store or state failures throw.
   async reflectNow(): Promise<ReflectionReport> {
     return this.start(true);
   }
 
-  // ? Automatic pass after extraction. Never breaks the conversation: a
-  // ? failure just means she does not reflect this time.
+  // ? Never breaks the conversation: failure just skips this reflection.
   async maybeReflect(): Promise<ReflectionReport | null> {
     try {
       return await this.start(false);
@@ -106,8 +104,7 @@ export class MemoryReflector {
 
     const lastReflectionAt = state.lastReflectionAt ? new Date(state.lastReflectionAt) : null;
 
-    // ? Reflections never count toward their own trigger, or a pass that
-    // ? creates memories would help schedule the next one.
+    // ? Reflections never count toward their own trigger.
     const pendingCount = memories.filter(
       (memory) => memory.kind !== 'reflection' && (lastReflectionAt === null || memory.createdAt > lastReflectionAt),
     ).length;
@@ -135,9 +132,8 @@ export class MemoryReflector {
       try {
         reports.push(await this.reflectBucket(bucket));
       } catch (error) {
-        // ? One bucket failing must not block the others, and the state
-        // ? still advances below: evidence stays in the pool for the next
-        // ? pass, while retrying on every message would burn model quota.
+        // ? One bucket failing must not block the others. State still advances:
+        // ? evidence stays in the pool, retrying every message would burn quota.
         logger.warn(`Memory reflection failed for ${bucket.visibility} bucket`, { tag: 'memory', data: error });
 
         const failed = this.report(bucket, null);
@@ -147,9 +143,8 @@ export class MemoryReflector {
       }
     }
 
-    // ? The clock only advances when a bucket actually reflected. A forced
-    // ? run with too little evidence must not delay the first real pass.
-    // ? startedAt, not now: memories created during the pass stay pending.
+    // ? Advance only when a bucket reflected, and to startedAt so memories
+    // ? created during the pass stay pending.
     if (ranBuckets > 0) await this.saveState({ lastReflectionAt: startedAt.toISOString() });
 
     const created = reports.reduce((total, report) => total + report.created, 0);
@@ -167,8 +162,7 @@ export class MemoryReflector {
       .filter((memory) => memory.visibility === visibility)
       .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
 
-    // ? The bucket keeps everything so report counts are honest totals.
-    // ? Caps apply only to what one pass sends to the model.
+    // ? Keep everything for honest report counts; caps apply to model input only.
     return {
       visibility,
       evidence: inBucket.filter((memory) => memory.kind === 'preference' || memory.kind === 'episode'),
@@ -198,9 +192,7 @@ export class MemoryReflector {
     const facts = bucket.facts.slice(0, REFLECTION_MAX_FACTS);
     const existing = bucket.existing.slice(0, REFLECTION_MAX_EXISTING_REFLECTIONS);
 
-    // ? Instructions in system, material in user. A system-only request made
-    // ? the model continue the prompt instead of answering it, which showed
-    // ? up as empty or fragment responses that never parsed as JSON.
+    // ? Material goes in the user message: system-only prompts get continued, not answered.
     const systemPrompt = [
       `You are the reflective memory of ${this.characterName}, an AI character.`,
       'Read the evidence memories in the user message and look for a pattern that spans several of them: a recurring preference, habit, tension or way of deciding. A reflection is an interpretation, not a summary of one memory.',
@@ -243,9 +235,7 @@ export class MemoryReflector {
     for (const operation of parsed.operations) {
       const cited = [...new Set(operation.evidenceIds)];
 
-      // ? The model proposes, the code decides. An operation that cites too
-      // ? little evidence, a fact, or a memory from another visibility
-      // ? bucket is rejected whole, never partially applied.
+      // ? Reject whole, never partially, when evidence is short or crosses buckets.
       if (cited.length < REFLECTION_MIN_EVIDENCE || cited.some((id) => !evidenceIds.has(id))) {
         report.rejected += 1;
 
@@ -296,9 +286,7 @@ export class MemoryReflector {
     return report;
   }
 
-  // ? One retry on an empty or unparseable answer. The raw snippet is logged
-  // ? so a model that keeps breaking the JSON contract is visible in the log
-  // ? instead of hiding behind a parse error.
+  // ? Retry once; log the raw snippet so broken JSON stays visible.
   private async requestOperations(systemPrompt: string, userPrompt: string): Promise<z.infer<typeof reflectionSchema>> {
     let lastError: unknown = null;
 

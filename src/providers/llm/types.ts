@@ -3,9 +3,7 @@ export interface ChatMessage {
   content: string;
 }
 
-// ? A strict JSON schema the caller wants the reply to follow.
-// ? It is a request, not a guarantee: support is per model and
-// ? per endpoint, and a provider may reject or ignore it, so the
+// ? A request, not a guarantee: support is per model and endpoint, so the
 // ? caller keeps its own parser and fallback either way.
 export interface ResponseFormat {
   name: string;
@@ -16,22 +14,15 @@ export interface CompleteOptions {
   model: string;
   temperature?: number;
 
-  // ? Sampling extras beyond temperature. The persona call sets
-  // ? all three, because the penalties are what keep her phrasing
-  // ? from settling into the same safe wording every turn. They
-  // ? stay optional so the utility calls (judge, extraction,
-  // ? reflection, speech preparation) send exactly what they sent
-  // ? before. Support is per model and per endpoint, same as the
-  // ? response format below, so the provider owns the downgrade
-  // ? when an endpoint rejects them.
+  // ? Optional so utility calls send no extras. Support is per endpoint; the
+  // ? provider downgrades when one rejects them.
   topP?: number;
   frequencyPenalty?: number;
   presencePenalty?: number;
 
   maxTokens?: number;
 
-  // ? Thinking models default to high effort, which is wrong for
-  // ? latency-sensitive calls like the voice endpoint judge.
+  // ? Thinking models default to high effort, wrong for latency-sensitive calls.
   reasoningEffort?: 'none' | 'low' | 'medium' | 'high';
 
   responseFormat?: ResponseFormat;

@@ -2,9 +2,7 @@ import { sql } from 'drizzle-orm';
 import { check, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
 // ? channel_configs owns mode, the security boundary. These tables own
-// ? meaning: where the private workspace is and what its channels and
-// ? threads are for. A bookkeeping bug here can never change memory
-// ? visibility, because nothing here is read for mode.
+// ? meaning only, so a bookkeeping bug cannot change visibility.
 
 export const workspaces = sqliteTable(
   'workspaces',

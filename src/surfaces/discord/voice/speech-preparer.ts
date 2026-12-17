@@ -6,28 +6,15 @@ import type { LlmSpeechPreparerOptions, SpeechPreparer } from '@/surfaces/discor
 
 const DEFAULT_TIMEOUT_MS = 2_500;
 
-// ? The LLM speech preparation layer. Deterministic cleanup already
-// ? removed chat artifacts; what remains is language work that a
-// ? dictionary per language cannot scale to: chat abbreviations,
-// ? numbers, dates, currency and symbols read the way a person
-// ? would say them in the character language, whatever it is. One
-// ? cheap call on the memory model, temperature 0, reasoning off,
-// ? hard timeout. Clean prose skips the call entirely through the
-// ? gate in needs-speech-preparation.ts, so a normal reply does
-// ? not pay preparation latency. Any failure, timeout, empty
-// ? answer, or output whose length looks like a rewrite instead
-// ? of a preparation
-// ? falls back to the deterministic text, so she always speaks and
-// ? never waits long on this layer.
+// ? Expands abbreviations, numbers and symbols for speech. Clean prose
+// ? skips the call; any failure falls back to the cleaned text.
 export function createLlmSpeechPreparer(options: LlmSpeechPreparerOptions): SpeechPreparer {
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
   return async (text: string): Promise<string> => {
     if (!text.trim()) return text;
 
-    // ? Clean prose goes straight to synthesis. The skip logs its
-    // ? reason and the text, so a gate that skips too much or too
-    // ? little is visible in the log instead of guessed later.
+    // ? The skip logs its reason, so gate misses show in the log.
     if (!needsSpeechPreparation(text)) {
       logger.debug(`Skipped LLM speech preparation, clean prose: ${text}`, { tag: 'voice' });
 
@@ -73,14 +60,12 @@ export function createLlmSpeechPreparer(options: LlmSpeechPreparerOptions): Spee
 
       const result = await Promise.race([completion, timeout]).finally(() => clearTimeout(timer));
 
-      // ? Run the generic cleanup again so artifacts the model
-      // ? reintroduced never reach synthesis.
+      // ? Re-clean, so artifacts the model reintroduced never synthesize.
       const prepared = prepareSpeechText(result.text, { language: options.language });
 
       if (!prepared) throw new Error('Speech preparation returned empty text');
 
-      // ? Expansion grows text and artifact removal shrinks it, but
-      // ? a wild length change means a rewrite, not a preparation.
+      // ? A wild length change means a rewrite, not a preparation.
       if (prepared.length < text.length * 0.4 || prepared.length > text.length * 3 + 80) {
         throw new Error(`Speech preparation changed length suspiciously: ${text.length} to ${prepared.length} characters`);
       }

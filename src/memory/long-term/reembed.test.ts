@@ -40,8 +40,7 @@ class FakeEmbeddingProvider implements EmbeddingProvider {
   }
 }
 
-// ? A type alias, not an interface: LanceDB createTable wants an index
-// ? signature, and only object type aliases get one implicitly.
+// ? Type alias, not interface: only aliases get the index signature LanceDB wants.
 type SeedRow = {
   id: string;
   text: string;

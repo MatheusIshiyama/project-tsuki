@@ -295,8 +295,7 @@ describe('Brain prompt assembly', () => {
 
     await brain.handle(ownerMessage);
 
-    // ? Exact match on purpose: a maxTokens cap sneaking back in
-    // ? would truncate the thought, text and speech JSON.
+    // ? Exact match: a maxTokens cap would truncate the thought, text and speech JSON.
     expect(optionCalls[0]).toEqual({
       model: 'fake',
       temperature: 0.85,

@@ -29,12 +29,8 @@ import type {
 } from '@/surfaces/discord/voice/types';
 import type { MessageHandler } from '@/surfaces/types';
 
-// ? She listens and speaks. Owner audio flows continuously into one
-// ? STT session; the provider owns turn detection and emits finished
-// ? utterances. Replies land in text and, when a TTS provider is
-// ? configured, also in voice, synthesized whole so the cloned
-// ? voice holds its identity, splitting only extremely large
-// ? replies. Without TTS she joins muted and answers in text only.
+// ? Owner audio flows into one STT session; replies land in text and,
+// ? with TTS configured, in voice. Without TTS she joins muted.
 export class DiscordVoice {
   private readonly options: DiscordVoiceOptions;
   private readonly sessions = new Map<string, ActiveVoiceSession>();
@@ -63,8 +59,7 @@ export class DiscordVoice {
         return { status: 'already-joined', voiceChannelId: existing.voiceChannelId };
       }
 
-      // ? Same guild, new channel: joinVoiceChannel reuses the connection
-      // ? and moves her, so the receiver and STT session survive.
+      // ? Moving within a guild reuses the connection, so STT survives.
       joinVoiceChannel({
         channelId: request.voiceChannel.id,
         guildId: request.guild.id,
@@ -211,8 +206,7 @@ export class DiscordVoice {
 
     this.sessions.delete(guildId);
 
-    // ? Flush pending speech before closing: what he already said gets
-    // ? its answer in text even as she leaves the channel.
+    // ? Flush pending speech first, so it still gets a text answer.
     session.speech?.stop();
     session.aggregator.flush();
     session.opusStream?.destroy();
@@ -221,9 +215,7 @@ export class DiscordVoice {
     void session.sttSession.close();
   }
 
-  // ? One continuous subscription for the whole voice session. Discord
-  // ? sends packets only while he speaks; the provider handles the
-  // ? silence between turns.
+  // ? One subscription per session; the provider handles silence.
   private startStreaming(session: ActiveVoiceSession): void {
     if (session.opusStream) return;
 
@@ -313,10 +305,8 @@ export class DiscordVoice {
 
         const speechTiming = session.speech && response.speech ? await session.speech.speak(response.speech) : null;
 
-        // ? Silence is the fixed VAD window that closed his turn,
-        // ? aggregation includes the judge, and the rest is measured.
-        // ? Total runs to playback start, or to the text reply when
-        // ? she cannot speak.
+        // ? Aggregation includes judge time; total runs to playback start, or
+        // ? to the text reply when she cannot speak.
         const aggregationMs = utterance.timing?.waitMs ?? 0;
 
         logger.info(

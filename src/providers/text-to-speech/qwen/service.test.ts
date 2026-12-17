@@ -298,8 +298,7 @@ describe('qwen service output encoding', () => {
     const decode = createUtf8LineDecoder((line) => lines.push(line));
     const bytes = Buffer.from('Então sobe o serviço\nsegunda linha\n', 'utf8');
 
-    // ? Split inside the multi-byte ã, the exact breakage seen on
-    // ? Windows when chunks were decoded one by one.
+    // ? Split inside the multi-byte ã.
     const splitAt = bytes.indexOf(0xc3) + 1;
 
     decode(bytes.subarray(0, splitAt));

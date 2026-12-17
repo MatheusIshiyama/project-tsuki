@@ -8,13 +8,11 @@ import { STTError } from '@/providers/speech-to-text/types';
 import type { OpenAISocket, OpenAISTTOptions } from '@/providers/speech-to-text/openai/types';
 import type { STTCapabilities, STTProvider, STTSession, STTSessionOptions, STTUtterance } from '@/providers/speech-to-text/types';
 
-// ? Transcription intent, no model in the URL: a model URL would open a
-// ? conversation session and reject the transcription update.
+// ? No model in the URL: that would open a conversation session and
+// ? reject the transcription update.
 const OPENAI_REALTIME_URL = 'wss://api.openai.com/v1/realtime?intent=transcription';
 
-// ? Committed-turn model with server VAD. Billed by speech duration at
-// ? $0.0045 per minute; silence the VAD filters out is not billed. The
-// ? live model costs about four times more and has no server VAD.
+// ? Committed-turn model with server VAD; billed by speech duration.
 const DEFAULT_MODEL = 'gpt-transcribe';
 
 const SILENCE_CHUNK_MS = 100;
@@ -44,11 +42,6 @@ const eventSchema = z.object({
 
 type OpenAIEvent = z.infer<typeof eventSchema>;
 
-// ? Streaming-first provider: one realtime transcription session per
-// ? voice session. Discord stops sending packets in silence, so after
-// ? real audio we append a short silence tail, which is what lets the
-// ? server VAD see the turn end, like the continuous stream in the old
-// ? maay-ai did.
 export class OpenAISTTProvider implements STTProvider {
   readonly name = 'openai';
 
@@ -218,9 +211,8 @@ class OpenAISession implements STTSession {
   private startTimers(socket: OpenAISocket): void {
     this.clearTimers();
 
-    // ? Discord sends nothing in silence. Append silence for a little
-    // ? over a second after the last real chunk so server VAD can close
-    // ? the turn, then stop: an idle session sends nothing.
+    // ? Discord sends nothing in silence, so append a silence tail after
+    // ? real audio or server VAD never sees the turn end.
     this.silenceTimer = setInterval(() => {
       if (this.closed || this.lastAudioAt === 0) return;
       if (Date.now() - this.lastAudioAt < SILENCE_CHUNK_MS) return;
@@ -237,8 +229,7 @@ class OpenAISession implements STTSession {
       if (socket.readyState === WebSocket.OPEN) socket.ping();
     }, PING_MS);
 
-    // ? Realtime sessions cap at 60 minutes. Rotate before that; the
-    // ? reconnect path opens a fresh session with the same config.
+    // ? Rotate before the 60 minute realtime session cap.
     this.rotateTimer = setTimeout(() => {
       logger.info('Rotating OpenAI transcription session before the 60 minute cap', { tag: 'stt' });
 
@@ -264,9 +255,8 @@ class OpenAISession implements STTSession {
 
     if (this.closed) return;
 
-    // ! A dropped socket loses uncommitted audio and session context.
-    // ! Reconnect with backoff; committed turns are never resent, so
-    // ! nothing is billed or transcribed twice.
+    // ! Committed turns are never resent on reconnect, so nothing is
+    // ! billed or transcribed twice.
     logger.warn(`OpenAI transcription closed (${code}), reconnecting in ${this.backoffMs}ms`, { tag: 'stt' });
 
     this.options.onError?.(new STTError('network', `OpenAI transcription connection closed (${code}), reconnecting`));
@@ -350,8 +340,8 @@ class OpenAISession implements STTSession {
     };
   }
 
-  // ? Completion order across turns is not guaranteed. Release only the
-  // ? head of the committed queue, so answers stay in speaking order.
+  // ? Completion order is not guaranteed; release only the queue head
+  // ? so answers stay in speaking order.
   private releaseInOrder(): void {
     while (this.committedOrder.length > 0) {
       const head = this.committedOrder[0];

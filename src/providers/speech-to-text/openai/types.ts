@@ -2,16 +2,13 @@ export interface OpenAISTTOptions {
   apiKey: string;
   model?: string;
 
-  // ? Injectable for tests. Production uses the ws package so the
-  // ? Authorization header can be sent, which the built-in browser
-  // ? style WebSocket cannot do.
+  // ? Injectable for tests; production needs ws for the Authorization
+  // ? header, which the built-in WebSocket cannot send.
   createSocket?: OpenAISocketFactory;
 }
 
 export type OpenAISocketFactory = (url: string, headers: Record<string, string>) => OpenAISocket;
 
-// ? The slice of the ws WebSocket the provider uses, so tests can fake
-// ? the transport without a network.
 export interface OpenAISocket {
   readyState: number;
 

@@ -16,20 +16,8 @@ import {
 import type { ReembedMemoriesOptions, ReembedReport } from '@/memory/long-term/types';
 import type { Connection } from '@lancedb/lancedb';
 
-// ? Re-embeds every stored memory from its text with the current embedding
-// ? model and swaps the table. Text is the source of truth, vectors are
-// ? model specific, so this is the only safe way across a model change.
-//
-// ? The old table is never touched until the new one is built and verified
-// ? beside it, and it survives the swap as memories_backup. LanceDB
-// ? embedded has no renameTable, so the swap renames the table directories
-// ? with the connection closed. Every interruption point is recoverable by
-// ? running this again: a leftover memories_next beside a live memories is
-// ? discarded and rebuilt, and a missing memories beside memories_next and
-// ? memories_backup means the swap was interrupted halfway and is finished.
-//
-// ? Run it with the bot stopped. Two processes writing the same LanceDB
-// ? directory is outside what this guards against.
+// ? Re-embeds from text (the source of truth) into a verified new table, then swaps
+// ? directories keeping the old as backup. Rerun recovers interruptions; bot must be stopped.
 export async function reembedMemories(options: ReembedMemoriesOptions): Promise<ReembedReport> {
   const { directoryPath, embedding } = options;
 
@@ -144,8 +132,7 @@ export async function reembedMemories(options: ReembedMemoriesOptions): Promise<
       throw new Error('New memories table failed verification and was discarded. The old table was not touched.');
     }
 
-    // ? Check the on-disk layout before touching anything. If a future
-    // ? LanceDB changes it, this stops here with the old table still live.
+    // ? Verify the on-disk layout first, so a layout change stops with the old table live.
     await access(tableDirectory(directoryPath, MEMORIES_TABLE));
     await access(tableDirectory(directoryPath, MEMORIES_NEXT_TABLE));
 

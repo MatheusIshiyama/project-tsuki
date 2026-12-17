@@ -4,8 +4,7 @@ import type { Table } from '@lancedb/lancedb';
 
 export const MEMORIES_TABLE = 'memories';
 
-// ? Migration staging and the pre-migration table kept after a swap. The
-// ? backup stays until the owner deletes it on purpose, never automatically.
+// ? The backup is never deleted automatically, only by the owner on purpose.
 export const MEMORIES_NEXT_TABLE = 'memories_next';
 export const MEMORIES_BACKUP_TABLE = 'memories_backup';
 
@@ -37,14 +36,11 @@ export const memoryRowSchema = z.object({
   lastAccessedAt: z.string(),
 });
 
-// ? Vector search rows carry the distance; plain list rows do not.
 export const searchMemoryRowSchema = memoryRowSchema.extend({
   _distance: z.number(),
 });
 
-// ? The vector column is a fixed size list in the Arrow schema. Read its
-// ? size structurally, so apache-arrow stays a transitive dependency of
-// ? LanceDB instead of becoming a direct one just for this check.
+// ? Read the size structurally so apache-arrow stays a transitive dependency.
 export async function tableVectorDimensions(table: Table): Promise<number> {
   const schema = await table.schema();
 

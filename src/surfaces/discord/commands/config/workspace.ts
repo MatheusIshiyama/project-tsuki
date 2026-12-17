@@ -2,9 +2,8 @@ import { ChannelType, MessageFlags, SlashCommandSubcommandBuilder } from 'discor
 
 import type { DiscordSubcommand } from '@/surfaces/discord/types';
 
-// ? main and audit must be channels she could talk in, topics must be a
-// ? forum. Threads inherit the parent mode, so a thread can never be main
-// ? or audit, and forum posts inherit the forum mode.
+// ? Main and audit must be text channels, topics a forum; threads
+// ? inherit the parent mode, so a thread can never be main or audit.
 const TEXT_CHANNEL_TYPES = [ChannelType.GuildText, ChannelType.GuildAnnouncement] as const;
 
 function isTextChannelType(type: ChannelType): boolean {
@@ -137,9 +136,8 @@ export const configWorkspaceSubcommand: DiscordSubcommand = {
       auditChannelId: audit?.id,
     });
 
-    // ? The main channel of the private workspace is personal, always.
-    // ? Registering is the one place workspace setup touches mode, and it
-    // ? only ever sets the safe value, the same way /config channel does.
+    // ? Workspace main is always personal; setup only ever sets that
+    // ? safe mode value.
     const config = context.channelConfigs.set({
       surface: 'discord',
       guildId: interaction.guildId,
@@ -150,8 +148,7 @@ export const configWorkspaceSubcommand: DiscordSubcommand = {
     context.configs.set(config.channelId, config);
     context.onChannelModeChange(config.channelId);
 
-    // ? Forum posts are threads and inherit the forum mode, so topics is
-    // ? personal too, or she would stay silent in every post.
+    // ? Forum posts inherit the forum mode, so topics is personal too.
     if (workspace.topicsChannelId) {
       const topicsConfig = context.channelConfigs.set({
         surface: 'discord',
@@ -183,9 +180,8 @@ export const configWorkspaceSubcommand: DiscordSubcommand = {
       );
     }
 
-    // ? The audit channel gets no mode on purpose. If it somehow has one,
-    // ? warn instead of silently removing it: mode changes are the owner's
-    // ? explicit call through /config channel.
+    // ? Audit gets no mode on purpose. Warn if it has one instead of
+    // ? removing it; mode changes are the owner's explicit call.
     if (workspace.auditChannelId) {
       const auditConfig = context.configs.get(workspace.auditChannelId);
 

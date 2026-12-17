@@ -27,9 +27,7 @@ export class VoiceChannelRepository {
       .get();
   }
 
-  // ? Registering the same voice channel again moves the answer channel
-  // ? to wherever the command ran this time. One row per voice channel,
-  // ? enforced by the primary key.
+  // ? Re-registering moves the answer channel to the latest command.
   set(input: SetVoiceChannelRegistration): VoiceChannelRegistration {
     const now = new Date().toISOString();
 

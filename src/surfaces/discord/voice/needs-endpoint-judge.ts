@@ -1,23 +1,10 @@
 import type { EndpointJudgeReason } from '@/surfaces/discord/voice/types';
 
-// ? The endpoint judge costs a quiet window plus an LLM call on
-// ? every turn, even when the transcript already reads as a finished
-// ? short command or question. This gate is the cheap check before
-// ? that call: it returns the reason the buffered text is ambiguous
-// ? enough to be worth judging, or null when it clearly looks
-// ? complete and can flush after the fast quiet window instead. It
-// ? is deliberately conservative, because the judge exists to avoid
-// ? cutting a thought in the middle: a false fast path is worse
-// ? than a wasted judge call, so anything unsure goes to the judge.
-// ? The aggregator does not receive the character language, so the
-// ? word lists below are one small combined pt-BR and English set,
-// ? kept generic. A new signal enters with a test from a real
-// ? phrase, not by guessing.
+// ? Cheap gate before the endpoint judge: null means clearly complete.
+// ? Conservative on purpose; a false fast path cuts a thought mid-way.
 
-// ? A long complete sentence is exactly how a detailed explanation
-// ? sounds between pauses, so length alone sends it to the judge
-// ? and the full quiet window, even with closing punctuation. The
-// ? fast path is only for short commands, questions and answers.
+// ? Long text goes to the judge even when punctuated; the fast path is
+// ? only for short commands, questions and answers.
 const MAX_FAST_WORDS = 12;
 
 const WORD = /[\p{L}\p{N}]+(?:['’][\p{L}]+)?/gu;
@@ -25,9 +12,7 @@ const ELLIPSIS = /(?:\.\.\.|…)$/u;
 const OPEN_PUNCTUATION = /[,;:/-]$/u;
 const FINAL_PUNCTUATION = /[.!?]$/u;
 
-// ? Words a finished thought does not end on: conjunctions,
-// ? prepositions, articles, possessives and auxiliaries waiting
-// ? for the rest of the clause.
+// ? Words a finished thought does not end on.
 const TRAILING_WORDS = new Set([
   'e',
   'ou',
@@ -143,9 +128,8 @@ const TRAILING_WORDS = new Set([
   'has',
 ]);
 
-// ? Auxiliaries a question can legitimately end on, like asking
-// ? what time it is in pt-BR, where the copula closes the
-// ? question. Without the question mark they still trail.
+// ? Auxiliaries a question can end on; without the question mark,
+// ? they still trail.
 const AUXILIARY_WORDS = new Set([
   'é',
   'são',
@@ -171,17 +155,14 @@ const AUXILIARY_WORDS = new Set([
   'will',
 ]);
 
-// ? Fillers that announce the speaker is still reaching for the
-// ? next words.
+// ? Fillers that announce more words are coming.
 const HESITATION_WORDS = new Set(['tipo', 'hum', 'hmm', 'uh', 'umm', 'er', 'erm', 'ah', 'eh', 'hã', 'han', 'ahm']);
 
-// ? One-word discourse markers that open a thought instead of
-// ? closing one.
+// ? Markers that open a thought instead of closing one.
 const DISCOURSE_WORDS = new Set(['então', 'aí', 'ai', 'bom', 'assim', 'sabe', 'né']);
 
-// ? Question words. Starting with one and not closing with a
-// ? question mark leaves the thought open, and ending a question
-// ? on one, like asking where something went, is complete.
+// ? Starting on a question word without a question mark stays open;
+// ? ending a question on one is complete.
 const QUESTION_WORDS = new Set([
   'como',
   'onde',
@@ -206,8 +187,7 @@ const QUESTION_WORDS = new Set([
   'why',
 ]);
 
-// ? Short acknowledgments that stand alone as a whole answer, even
-// ? when transcription left the punctuation off.
+// ? Acknowledgments that stand alone without punctuation.
 const ACKNOWLEDGMENT_WORDS = new Set([
   'sim',
   'não',
@@ -236,8 +216,7 @@ const ACKNOWLEDGMENT_WORDS = new Set([
   'ser',
 ]);
 
-// ? Imperative openers of a short command, the other shape that is
-// ? clearly complete without closing punctuation.
+// ? Imperative openers of a clearly complete short command.
 const COMMAND_WORDS = new Set([
   'para',
   'espera',
@@ -288,9 +267,6 @@ export function needsEndpointJudge(text: string): EndpointJudgeReason | null {
   const last = words[words.length - 1] ?? '';
   const endsWithQuestion = trimmed.endsWith('?');
 
-  // ? A question can end on its question word or its auxiliary.
-  // ? Anything else ending on a trailing word is a clause missing
-  // ? its second half.
   if (TRAILING_WORDS.has(last) && !(endsWithQuestion && (QUESTION_WORDS.has(last) || AUXILIARY_WORDS.has(last)))) {
     return 'trailing-word';
   }
