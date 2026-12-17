@@ -1,3 +1,7 @@
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -220,11 +224,11 @@ describe('QwenServiceSupervisor', () => {
 });
 
 describe('qwen service spawn', () => {
-  it('holds stdin as a death pipe so bot death reaches the service', () => {
+  it('ignores stdin so nothing in the model load chain can block on it', () => {
     const options = qwenServiceSpawnOptions('services/qwen-tts-faster');
 
     expect(options.cwd).toBe('services/qwen-tts-faster');
-    expect(options.stdio).toEqual(['pipe', 'pipe', 'pipe']);
+    expect(options.stdio).toEqual(['ignore', 'pipe', 'pipe']);
     expect(options.env.TSUKI_PARENT_PID).toBe(String(process.pid));
     expect(options.env.TSUKI_WATCH_PID).toBe(String(process.ppid));
   });
@@ -282,6 +286,8 @@ describe('qwen service output encoding', () => {
 
     expect(env.PYTHONUTF8).toBe('1');
     expect(env.PYTHONIOENCODING).toBe('utf-8');
+    expect(env.PYTHONUNBUFFERED).toBe('1');
+    expect(env.TQDM_DISABLE).toBe('1');
     expect(env.PATH).toBe('x');
     expect(env.TSUKI_PARENT_PID).toBe(String(process.pid));
     expect(env.TSUKI_WATCH_PID).toBe(String(process.ppid));
@@ -300,5 +306,39 @@ describe('qwen service output encoding', () => {
     decode(bytes.subarray(splitAt));
 
     expect(lines).toEqual(['Então sobe o serviço', 'segunda linha']);
+  });
+
+  it('emits carriage-return progress updates instead of holding them as one partial line', () => {
+    const lines: string[] = [];
+    const decode = createUtf8LineDecoder((line) => lines.push(line));
+
+    decode(Buffer.from('Loading weights: 10%\rLoading weights: 55%\r'));
+    decode(Buffer.from('Loading weights: 100%\nReady\n'));
+
+    expect(lines).toEqual(['Loading weights: 10%', 'Loading weights: 55%', 'Loading weights: 100%', 'Ready']);
+  });
+
+  it('presents the venv context uv run would, when the venv exists', () => {
+    const servicePath = mkdtempSync(join(tmpdir(), 'tsuki-service-'));
+    const binName = process.platform === 'win32' ? 'Scripts' : 'bin';
+
+    try {
+      mkdirSync(join(servicePath, '.venv', binName), { recursive: true });
+
+      const env = qwenServiceEnv({ PATH: 'x' }, servicePath);
+
+      expect(env.VIRTUAL_ENV).toBe(join(servicePath, '.venv'));
+      expect(env.PATH?.startsWith(join(servicePath, '.venv', binName))).toBe(true);
+      expect(env.PATH?.endsWith('x')).toBe(true);
+    } finally {
+      rmSync(servicePath, { recursive: true, force: true });
+    }
+  });
+
+  it('leaves the environment alone before the first sync creates the venv', () => {
+    const env = qwenServiceEnv({ PATH: 'x' }, join(tmpdir(), 'tsuki-service-missing'));
+
+    expect(env.VIRTUAL_ENV).toBeUndefined();
+    expect(env.PATH).toBe('x');
   });
 });

@@ -33,14 +33,15 @@ export interface QwenServiceCommand {
   args: string[];
 }
 
-// ? Spawn shape for server.py. Stdin stays a pipe the bot
-// ? holds open and never writes to: when the bot process dies, for
-// ? any reason and with no handler running, the pipe closes and
-// ? the service sees EOF on stdin and exits on its own.
+// ? Spawn shape for server.py. Stdin is ignored: a stdin pipe
+// ? held open by the bot wedged the model load chain before
+// ? weights loaded, so the child gets no stdin to block on.
+// ? Bot death reaches the service through its pid watchdog
+// ? instead, polling bot and watcher pids every half second.
 export interface QwenServiceSpawnOptions {
   cwd: string;
   env: NodeJS.ProcessEnv;
-  stdio: ['pipe', 'pipe', 'pipe'];
+  stdio: ['ignore', 'pipe', 'pipe'];
   windowsHide: boolean;
 }
 

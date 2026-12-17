@@ -226,21 +226,56 @@ export class QwenServiceSupervisor {
 // ? Python on Windows otherwise writes in the machine codepage, so
 // ? accented log lines arrived broken. Force UTF-8 at the source,
 // ? whatever the console codepage says.
-export function qwenServiceEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+export function qwenServiceEnv(
+  env: NodeJS.ProcessEnv = process.env,
+  servicePath?: string,
+  platform: NodeJS.Platform = process.platform,
+): NodeJS.ProcessEnv {
+  // ? Manual start goes through uv run, which sets VIRTUAL_ENV to
+  // ? the service venv and puts its Scripts folder first on PATH.
+  // ? The direct venv Python spawn must present the same context,
+  // ? or anything in the model import chain looking up a helper
+  // ? binary or resolving DLLs through PATH sees the bot shell
+  // ? instead of the service environment. Only when the venv
+  // ? exists: before the first sync uv run owns creating it.
+  const venvPath = servicePath ? join(servicePath, '.venv') : null;
+  const venvBin = venvPath ? join(venvPath, platform === 'win32' ? 'Scripts' : 'bin') : null;
+  const venvReady = venvPath !== null && venvBin !== null && existsSync(venvBin);
+  const pathDelimiter = platform === 'win32' ? ';' : ':';
+  const venvEnv: NodeJS.ProcessEnv =
+    venvReady && venvPath && venvBin
+      ? { VIRTUAL_ENV: venvPath, PATH: env.PATH ? `${venvBin}${pathDelimiter}${env.PATH}` : venvBin }
+      : {};
+
   // ? TSUKI_PARENT_PID arms the service watchdog: if this bot dies
   // ? without running any shutdown, the service sees the parent
   // ? gone and exits instead of orphaning on the port.
   // ? TSUKI_WATCH_PID is the process that spawned the bot, tsx
   // ? watch under pnpm dev. Ctrl+C in cmd can end the batch job
-  // ? and the watcher while the bot itself survives orphaned, no
-  // ? SIGINT handler running and the death pipe still open, so
-  // ? the service also exits when the watcher is gone. In
-  // ? production the parent is the shell or supervisor, and its
+  // ? and the watcher while the bot itself survives orphaned and
+  // ? no SIGINT handler runs, so the service also exits when the
+  // ? watcher is gone. The service polls both pids every half
+  // ? second, which bounds how long an orphan can outlive the
+  // ? bot or the watcher. In production the parent is the shell
+  // ? or supervisor, and its
   // ? death means the bot should not keep the voice either.
   return {
     ...env,
     PYTHONUTF8: '1',
     PYTHONIOENCODING: 'utf-8',
+
+    // ? Service output is a pipe, and Python block-buffers prints
+    // ? to a pipe: without this its log lines arrive in bursts
+    // ? minutes later, or never during a hang, which is exactly
+    // ? when they are needed. Unbuffered, every line is live.
+    PYTHONUNBUFFERED: '1',
+
+    // ? Progress bars write carriage-return updates to stderr,
+    // ? hundreds of them while weights load. In a pipe nobody
+    // ? watches them, they only churn the log path, so the child
+    // ? runs with them off. Stage prints carry the same signal.
+    TQDM_DISABLE: '1',
+    ...venvEnv,
     TSUKI_PARENT_PID: String(process.pid),
     TSUKI_WATCH_PID: String(process.ppid),
   };
@@ -249,8 +284,8 @@ export function qwenServiceEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.Pro
 // ? Spawn the venv Python directly when it exists. uv run puts
 // ? two wrappers between the bot and the server on Windows, uv
 // ? itself and the venv launcher, and every wrapper is another
-// ? process that can inherit the death pipe write end and keep
-// ? EOF from ever arriving, besides ignoring Ctrl+C by design.
+// ? process the kill tree has to reach on shutdown, besides
+// ? ignoring Ctrl+C by design.
 // ? uv still owns installation: the first start, with no venv
 // ? yet, goes through uv run so it syncs the environment, and
 // ? every start after that is direct.
@@ -283,7 +318,13 @@ export function qwenServiceCommand(
 
 // ? Decodes a byte stream as UTF-8 lines. StringDecoder holds a
 // ? multi-byte character split across chunks instead of mangling it
-// ? into replacement characters.
+// ? into replacement characters. Carriage return is a boundary
+// ? too: progress bars redraw with \r and no \n for hundreds of
+// ? updates while weights load, and holding them all as one
+// ? partial line grows the buffer without bound and hides the
+// ? output until a newline finally arrives. Both streams are
+// ? drained from spawn either way, this keeps the tail bounded
+// ? by the longest single line.
 export function createUtf8LineDecoder(onLine: (line: string) => void): (chunk: Buffer) => void {
   const decoder = new StringDecoder('utf8');
 
@@ -292,7 +333,7 @@ export function createUtf8LineDecoder(onLine: (line: string) => void): (chunk: B
   return (chunk: Buffer): void => {
     buffer += decoder.write(chunk);
 
-    const lines = buffer.split(/\r?\n/);
+    const lines = buffer.split(/\r\n|\r|\n/);
 
     buffer = lines.pop() ?? '';
 
@@ -303,15 +344,20 @@ export function createUtf8LineDecoder(onLine: (line: string) => void): (chunk: B
 export function qwenServiceSpawnOptions(servicePath: string): QwenServiceSpawnOptions {
   return {
     cwd: servicePath,
-    env: qwenServiceEnv(),
+    env: qwenServiceEnv(process.env, servicePath),
 
-    // ? Stdin is a death pipe, not input: the bot holds the write
-    // ? end open and never writes. Ctrl+C under tsx watch can kill
-    // ? the bot with TerminateProcess, so no signal handler and no
-    // ? exit hook runs, and the parent pid can stay openable while
-    // ? the watcher holds its handle. The pipe has no such hole:
-    // ? bot death closes it, the service reads EOF and exits.
-    stdio: ['pipe', 'pipe', 'pipe'],
+    // ? Stdin is ignored, never a pipe: with stdin as a pipe the
+    // ? bot held open, configure wedged inside the model load
+    // ? chain before weights loaded, while the same service
+    // ? started manually in a terminal configured in seconds.
+    // ? Reading that pipe on a raw fd did not cure it, so no
+    // ? stdin reader exists in the child at all and nothing in
+    // ? the load chain can block on stdin. Shutdown does not
+    // ? depend on it: the supervisor kills the tree synchronously
+    // ? on exit, and the service pid watchdog, polling the bot
+    // ? and watcher pids every half second, exits it alone if
+    // ? the bot is hard-killed with no handler running.
+    stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   };
 }
@@ -323,10 +369,6 @@ export function qwenServiceSpawnOptions(servicePath: string): QwenServiceSpawnOp
 function spawnQwenService(servicePath: string): QwenServiceChild {
   const { command, args } = qwenServiceCommand(servicePath);
   const child = spawn(command, args, qwenServiceSpawnOptions(servicePath));
-
-  // ? Never write, never end: closing this pipe is the signal. An
-  // ? error here only means the child already went away.
-  child.stdin?.on('error', () => {});
 
   const exitListeners: ((code: number | null) => void)[] = [];
   const outputListeners: ((line: string) => void)[] = [];

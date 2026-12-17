@@ -2,7 +2,7 @@
 
 The single voice service in the repo. It binds 127.0.0.1:8765 by
 default and speaks the HTTP contract the engine expects:
-GET /health, POST /configure, POST /synthesize.
+GET /health, POST /configure, and POST /synthesize.
 
 The difference is inference: faster-qwen3-tts (MIT, community
 project) captures the Qwen3-TTS decode step in CUDA graphs, which
@@ -12,9 +12,10 @@ project measures 1.83x realtime generation and 460ms to first
 audio for the 1.7B model on an RTX 4060 Windows; numbers on other
 cards are unproven until measured there.
 
-This service returns the whole reply as one wav. Streaming audio
-chunks to Discord is a later step; the library supports it, the
-engine contract does not yet.
+POST /synthesize returns the whole reply as one wav. There is
+no streaming endpoint: chunked generation on a consumer GPU
+runs slower than speech, so playback starves and chops, while
+whole synthesis starts later but plays clean.
 
 The service starts with no model loaded. The engine configures it
 at bootstrap with POST /configure, because the character decides
@@ -84,6 +85,7 @@ import os
 import sys
 import threading
 import time
+import traceback
 
 import soundfile as sf
 import torch
@@ -92,6 +94,15 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse, Response
 from faster_qwen3_tts import FasterQwen3TTS
 from pydantic import BaseModel
+
+# ? Service output is usually a pipe into the bot log, and Python
+# ? block-buffers prints to a pipe: lines would arrive in bursts
+# ? minutes later, or never during a hang, which is exactly when
+# ? they are needed. Line buffering once here, for every print,
+# ? instead of a flush argument scattered at call sites.
+sys.stdout.reconfigure(line_buffering=True)
+sys.stderr.reconfigure(line_buffering=True)
+
 
 def load_env_file() -> None:
     """Load KEY=value pairs from a .env beside this file.
@@ -146,10 +157,12 @@ PARENT_PID = int(os.environ.get("TSUKI_PARENT_PID") or 0) or None
 
 # ? The process that spawned the bot, tsx watch under pnpm dev.
 # ? Ctrl+C in cmd can end the batch job and the watcher while
-# ? the bot survives orphaned, its death pipe still open and its
-# ? pid still alive, so neither watchdog above fires. Watching
-# ? the watcher too closes that hole: if it is gone, the dev
-# ? session is over and the voice goes with it.
+# ? the bot survives orphaned and its pid still alive, so the
+# ? parent watchdog above never fires. Watching the watcher too
+# ? closes that hole: if it is gone, the dev session is over and
+# ? the voice goes with it. The poll below runs every half
+# ? second, so an orphaned service outlives its bot or watcher
+# ? by less than a second, never indefinitely.
 WATCH_PID = int(os.environ.get("TSUKI_WATCH_PID") or 0) or None
 
 
@@ -200,38 +213,23 @@ def watch_parent() -> None:
         time.sleep(0.5)
 
         if PARENT_PID and not parent_alive(PARENT_PID):
-            print("Bot process is gone, voice service shutting down.", flush=True)
+            print("Bot process is gone, voice service shutting down.")
             os._exit(0)
 
         if WATCH_PID and WATCH_PID != PARENT_PID and not parent_alive(WATCH_PID):
-            print("Watcher process is gone, voice service shutting down.", flush=True)
+            print("Watcher process is gone, voice service shutting down.")
             os._exit(0)
 
 
-def watch_stdin() -> None:
-    # ? The engine spawns this service with stdin as a pipe it holds
-    # ? open and never writes to. Bot death closes the write end no
-    # ? matter how the bot died, TerminateProcess included, and the
-    # ? read here returns EOF. No pid, no handle, no zombie state
-    # ? can fake this. A manual start has no parent and never arms
-    # ? either watchdog.
-    try:
-        while sys.stdin.buffer.read(1):
-            pass
-    except (OSError, ValueError):
-        pass
-
-    print("Bot stdin pipe closed, voice service shutting down.", flush=True)
-    os._exit(0)
-
-
 if PARENT_PID:
-    print(
-        f"Watchdogs armed: bot pid {PARENT_PID}, watcher pid {WATCH_PID}, stdin death pipe.",
-        flush=True,
-    )
+    # ? Pid watchdog only, deliberately no stdin reader: the
+    # ? engine spawns this service with stdin ignored, because a
+    # ? stdin pipe held open by the bot wedged the model load
+    # ? chain before weights loaded, while a manual start in a
+    # ? terminal configured in seconds. Nothing here may read
+    # ? stdin, so nothing in the load chain can block on it.
+    print(f"Watchdogs armed: bot pid {PARENT_PID}, watcher pid {WATCH_PID}.")
     threading.Thread(target=watch_parent, daemon=True).start()
-    threading.Thread(target=watch_stdin, daemon=True).start()
 
 HOST = os.environ.get("QWEN_TTS_HOST", "127.0.0.1")
 PORT = int(os.environ.get("QWEN_TTS_PORT", "8765"))
@@ -394,6 +392,10 @@ def configure(mode: str, reference_path: str, reference_text: str, model_path: s
     state["mode"] = mode
     state["model_id"] = resolved_model_id
 
+    # ? One print per stage with elapsed time, so a configure that
+    # ? never returns names the stage it died in instead of leaving
+    # ? a bare Loading line. No heartbeat: stages are enough.
+    started = time.time()
     print(f"Loading {state['model_id']} ({mode} voice) on {device}, attention {ATTENTION}...")
     model = FasterQwen3TTS.from_pretrained(
         state["model_id"],
@@ -401,6 +403,7 @@ def configure(mode: str, reference_path: str, reference_text: str, model_path: s
         dtype=torch.bfloat16,
         attn_implementation=ATTENTION,
     )
+    print(f"Model loaded in {time.time() - started:.2f}s, warming up...")
 
     state["model"] = model
     state["reference_path"] = reference_path
@@ -408,44 +411,55 @@ def configure(mode: str, reference_path: str, reference_text: str, model_path: s
     state["model_path"] = model_path if mode == "clone" else ""
     warmup()
     state["status"] = "ok"
-    print(f"Ready: {mode} voice.")
+    print(f"Ready: {mode} voice, configure took {time.time() - started:.2f}s.")
+
+
+def generation_kwargs(text: str, language: str, voice_id: str = "") -> dict:
+    """Generation arguments for one synthesis.
+
+    Full ICL clone (xvec_only False) with the reference passed
+    per call; the library caches the extracted prompt and appends
+    0.5s of silence to the reference. non_streaming_mode True
+    puts the whole text in the prefill so identity does not drift
+    mid-reply, instead of feeding text step by step.
+    """
+    if state["mode"] == "clone":
+        return {
+            "text": text,
+            "language": language,
+            "ref_audio": state["reference_path"],
+            "ref_text": state["reference_text"],
+            "xvec_only": False,
+            "non_streaming_mode": True,
+            "temperature": TEMPERATURE,
+            "top_p": TOP_P,
+        }
+
+    kwargs = {
+        "text": text,
+        "speaker": (voice_id or SPEAKER).lower(),
+        "language": language,
+        "non_streaming_mode": True,
+        "temperature": TEMPERATURE,
+        "top_p": TOP_P,
+    }
+
+    if INSTRUCT:
+        kwargs["instruct"] = INSTRUCT
+
+    return kwargs
 
 
 def generate(text: str, language: str, voice_id: str = ""):
     """One synthesis with the configured model. Caller holds the lock."""
     model = state["model"]
+    kwargs = generation_kwargs(text, language, voice_id)
 
     if state["mode"] == "clone":
-        # ? Full ICL clone (xvec_only False) with the reference
-        # ? passed per call; the library caches the extracted
-        # ? prompt and appends 0.5s of silence to the reference.
-        # ? non_streaming_mode puts the whole text in the prefill
-        # ? so the clone identity does not drift mid-reply.
-        return model.generate_voice_clone(
-            text=text,
-            language=language,
-            ref_audio=state["reference_path"],
-            ref_text=state["reference_text"],
-            xvec_only=False,
-            non_streaming_mode=True,
-            temperature=TEMPERATURE,
-            top_p=TOP_P,
-        )
+        return model.generate_voice_clone(**kwargs)
 
-    kwargs = {}
+    return model.generate_custom_voice(**kwargs)
 
-    if INSTRUCT:
-        kwargs["instruct"] = INSTRUCT
-
-    return model.generate_custom_voice(
-        text=text,
-        speaker=(voice_id or SPEAKER).lower(),
-        language=language,
-        non_streaming_mode=True,
-        temperature=TEMPERATURE,
-        top_p=TOP_P,
-        **kwargs,
-    )
 
 
 def warmup() -> None:
@@ -479,6 +493,8 @@ class SynthesizeRequest(BaseModel):
     text: str
     language: str = ""
     voice_id: str = ""
+
+
 
 
 def language_name(code: str) -> str:
@@ -521,6 +537,8 @@ def configure_endpoint(request: ConfigureRequest):
             state["status"] = "unconfigured" if state["model"] is None else "ok"
             return JSONResponse(status_code=400, content={"error": str(error)})
         except Exception as error:  # noqa: BLE001, report load failure, never stick in loading
+            print(f"Configure failed: {error}")
+            traceback.print_exc()
             unload()
             state["status"] = "unconfigured"
             state["mode"] = None
@@ -559,6 +577,7 @@ def synthesize(request: SynthesizeRequest):
     print(f"Synthesized {seconds:.2f}s in {elapsed:.2f}s: {text[:60]}")
 
     return Response(content=buffer.getvalue(), media_type="audio/wav")
+
 
 
 if __name__ == "__main__":

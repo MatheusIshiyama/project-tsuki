@@ -29,9 +29,10 @@ character voice model.
 Differences worth knowing:
 
 - Requires an NVIDIA GPU with CUDA. There is no CPU path.
-- Returns the whole reply as one wav. The library can stream
-  audio chunks, and streaming PCM to Discord is the natural next
-  step, but the engine contract does not stream yet.
+- Returns the whole reply as one wav, deliberately. The library
+  can stream audio chunks, but chunked generation on a consumer
+  GPU runs slower than speech, so streamed playback starves and
+  chops. Whole synthesis starts later and plays clean.
 - Clone mode is full ICL with the reference passed per synthesis;
   the library caches the extracted prompt and appends 0.5s of
   silence to the reference so the last phoneme does not bleed into
