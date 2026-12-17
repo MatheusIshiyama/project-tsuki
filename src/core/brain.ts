@@ -17,6 +17,50 @@ const responseSchema = z.object({
   intensity: z.number().min(0).max(1),
 });
 
+// ? Plain prose is speakable, attempted JSON never is. A model that
+// ? starts the contract and breaks it may have written its private
+// ? thought into the text, so any contract marker, in any position
+// ? and with any quoting, fails the turn instead of being spoken.
+const contractMarker = /(?:^|[\s{,])["']?(?:thought|speech|emotion|intensity)["']?\s*:|```\s*json/i;
+
+const maxPlainSpeechLength = 2000;
+
+export function parseCharacterResponse(text: string): CharacterResponse {
+  const trimmed = text.trim();
+
+  if (!trimmed) throw new Error('Persona model returned an empty response');
+
+  const start = trimmed.indexOf('{');
+  const end = trimmed.lastIndexOf('}');
+
+  if (start >= 0 && end > start) {
+    let candidate: unknown;
+
+    try {
+      candidate = JSON.parse(trimmed.slice(start, end + 1));
+    } catch (error) {
+      if (start === 0 || contractMarker.test(trimmed)) throw error;
+    }
+
+    // ? A complete JSON object with the wrong shape is still attempted
+    // ? JSON, never prose to speak raw.
+    if (candidate !== undefined) return responseSchema.parse(candidate);
+  } else if (start === 0 || contractMarker.test(trimmed)) {
+    throw new Error('Persona model returned attempted JSON that does not parse');
+  }
+
+  if (trimmed.length > maxPlainSpeechLength) throw new Error('Persona model returned plain text that is too long to speak');
+
+  logger.warn(`Persona model replied in plain text (${trimmed.length} chars), speaking it as-is`, { tag: 'brain' });
+
+  return {
+    thought: null,
+    speech: trimmed,
+    emotion: 'neutral',
+    intensity: 0.5,
+  };
+}
+
 export interface BrainOptions {
   character: Character;
   llm: LLMRouter;
@@ -168,11 +212,7 @@ export class Brain {
         { model: this.personaModel, temperature: 0.8 },
       );
 
-      const start = result.text.indexOf('{');
-      const end = result.text.lastIndexOf('}');
-      const raw = start >= 0 && end > start ? result.text.slice(start, end + 1) : result.text;
-
-      const parsed = responseSchema.parse(JSON.parse(raw));
+      const parsed = parseCharacterResponse(result.text);
 
       this.memory.remember(key, {
         role: 'user',
