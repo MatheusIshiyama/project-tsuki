@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { SpeechQueue } from '@/surfaces/discord/voice/speech-queue';
 
@@ -169,6 +169,115 @@ describe('SpeechQueue', () => {
 
     expect(stopped).toBe(true);
     expect(played).toEqual([]);
+  });
+
+  it('interrupt during synthesis drops the reply before it plays', async () => {
+    const played: string[] = [];
+    let releaseSynthesis = (): void => undefined;
+    const queue = new SpeechQueue({
+      tts: {
+        ...fakeTts(),
+        synthesize: (options): Promise<SynthesizedAudio> =>
+          new Promise((resolve) => {
+            releaseSynthesis = (): void =>
+              resolve({ audio: Buffer.from(options.text), contentType: 'audio/wav', latencyMs: 1 });
+          }),
+      },
+      language: 'en',
+      play: async (audio): Promise<void> => {
+        played.push(audio.toString());
+      },
+      stopPlayback: (): void => undefined,
+    });
+
+    queue.speak('This reply is still being synthesized.');
+    await settle();
+
+    expect(queue.interrupt()).toEqual([{ state: 'synthesizing', heardRatio: 0 }]);
+
+    releaseSynthesis();
+    await settle();
+
+    expect(played).toEqual([]);
+  });
+
+  it('interrupt during playback reports how much was heard', async () => {
+    let now = 1_000_000;
+    const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    let releasePlayback = (): void => undefined;
+    let stopped = false;
+    let done = false;
+    const queue = new SpeechQueue({
+      tts: fakeTts(),
+      language: 'en',
+      play: (): Promise<void> =>
+        new Promise((resolve) => {
+          releasePlayback = resolve;
+        }),
+      stopPlayback: (): void => {
+        stopped = true;
+      },
+    });
+
+    try {
+      const text = 'First sentence is fully heard. Second sentence gets cut.';
+
+      queue.speak(text, {
+        onDone: (): void => {
+          done = true;
+        },
+      });
+      await settle();
+
+      // ? Half the estimated duration of the whole reply.
+      now += (text.length * 75) / 2;
+
+      const interruptions = queue.interrupt();
+
+      expect(stopped).toBe(true);
+      expect(interruptions).toHaveLength(1);
+      expect(interruptions[0]?.state).toBe('playing');
+      expect(interruptions[0]?.heardRatio).toBeCloseTo(0.5, 1);
+
+      releasePlayback();
+      await settle();
+
+      expect(done).toBe(true);
+      expect(queue.interrupt()).toEqual([]);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it('interrupt also drops replies still queued behind playback', async () => {
+    let releasePlayback = (): void => undefined;
+    const played: string[] = [];
+    const queue = new SpeechQueue({
+      tts: fakeTts(),
+      language: 'en',
+      play: (audio): Promise<void> => {
+        played.push(audio.toString());
+
+        return new Promise((resolve) => {
+          releasePlayback = resolve;
+        });
+      },
+      stopPlayback: (): void => undefined,
+    });
+
+    queue.speak('Reply number one is playing now.');
+    queue.speak('Reply number two waits behind it.');
+    await settle();
+
+    const interruptions = queue.interrupt();
+
+    expect(interruptions.map((interruption) => interruption.state)).toEqual(['playing', 'queued']);
+    expect(interruptions[1]?.heardRatio).toBe(0);
+
+    releasePlayback();
+    await settle();
+
+    expect(played).toEqual(['Reply number one is playing now.']);
   });
 
   it('resolves stage timings when playback starts', async () => {

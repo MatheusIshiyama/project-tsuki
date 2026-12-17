@@ -7,3 +7,9 @@ export const VOICE_AGGREGATION = {
   maxWaitMs: 30_000,
   maxJudgeCalls: 3,
 } as const;
+
+// ? Owner speech must stay up this long before it cuts her off, so a
+// ? cough, a laugh, or her own voice echoing back does not.
+export const VOICE_BARGE_IN = {
+  sustainedSpeechMs: 300,
+} as const;

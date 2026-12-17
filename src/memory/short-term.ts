@@ -5,7 +5,7 @@ import { z } from 'zod';
 
 import { logger } from '@/core/logger';
 
-import type { ConversationTurn, ShortTermMemoryOptions } from '@/memory/types';
+import type { ConversationTurn, InterruptedTurnHeard, InterruptedTurnMatch, ShortTermMemoryOptions } from '@/memory/types';
 
 const storedTurnSchema = z.object({
   role: z.enum(['user', 'assistant']),
@@ -13,6 +13,7 @@ const storedTurnSchema = z.object({
   isOwner: z.boolean().optional(),
   text: z.string(),
   speech: z.string().nullable().optional(),
+  interrupted: z.boolean().optional(),
   at: z.string(),
 });
 
@@ -75,6 +76,30 @@ export class ShortTermMemory {
     this.conversations.set(key, turns);
 
     this.scheduleSave();
+  }
+
+  // ? Barge-in landed after the brain already stored the full reply.
+  // ? Rewrite that one turn to what was heard and mark the cut, so
+  // ? history never claims she said the rest.
+  truncateAssistantTurn(key: string, match: InterruptedTurnMatch, heard: InterruptedTurnHeard): boolean {
+    const turns = this.history(key);
+
+    for (let index = turns.length - 1; index >= 0; index -= 1) {
+      const turn = turns[index];
+
+      if (!turn || turn.role !== 'assistant' || turn.interrupted) continue;
+      if (match.text !== null && turn.text !== match.text) continue;
+      if (match.speech !== null && turn.speech !== match.speech) continue;
+
+      turns[index] = { ...turn, text: heard.text, speech: heard.speech, interrupted: true };
+
+      this.conversations.set(key, turns);
+      this.scheduleSave();
+
+      return true;
+    }
+
+    return false;
   }
 
   clear(key: string): void {

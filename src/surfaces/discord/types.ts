@@ -7,7 +7,7 @@ import type { ReflectionReport } from '@/memory/reflection/types';
 import type { STTProvider } from '@/providers/speech-to-text/types';
 import type { TTSProvider } from '@/providers/text-to-speech/types';
 import type { DiscordVoice } from '@/surfaces/discord/voice';
-import type { EndpointJudge, SpeechPreparer } from '@/surfaces/discord/voice/types';
+import type { EndpointJudge, SpeechPreparer, VoiceInterruptedHandler } from '@/surfaces/discord/voice/types';
 import type { MessageHandler } from '@/surfaces/types';
 import type { ChatInputCommandInteraction, Client, SlashCommandBuilder, SlashCommandSubcommandBuilder } from 'discord.js';
 
@@ -31,6 +31,7 @@ export interface DiscordSurfaceOptions {
   voiceChannels: VoiceChannelRepository;
   onChannelModeChange: ChannelModeChangeHandler;
   onReflectRequest: ReflectRequestHandler;
+  onVoiceInterrupted: VoiceInterruptedHandler | null;
 }
 
 export interface DiscordContext {

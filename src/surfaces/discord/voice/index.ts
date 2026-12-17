@@ -15,15 +15,18 @@ import { opus } from 'prism-media';
 import { logger } from '@/core/logger';
 import { DISCORD_CHANNELS, DISCORD_SAMPLE_RATE } from '@/providers/speech-to-text/audio';
 import { VoiceUtteranceAggregator } from '@/surfaces/discord/voice/aggregator';
-import { VOICE_AGGREGATION } from '@/surfaces/discord/voice/config';
+import { createSustainedSpeechTrigger } from '@/surfaces/discord/voice/barge-in';
+import { VOICE_AGGREGATION, VOICE_BARGE_IN } from '@/surfaces/discord/voice/config';
 import { SpeechQueue } from '@/surfaces/discord/voice/speech-queue';
 import { formatVoiceTurnTiming } from '@/surfaces/discord/voice/timing';
 
 import type { IncomingMessage } from '@/core/types';
 import type {
   ActiveVoiceSession,
+  ActiveVoiceTurn,
   AggregatedUtterance,
   DiscordVoiceOptions,
+  SpeechTiming,
   VoiceJoinRequest,
   VoiceJoinResult,
 } from '@/surfaces/discord/voice/types';
@@ -108,6 +111,14 @@ export class DiscordVoice {
         onPartial: () => {
           session.aggregator.notePartial();
         },
+        // ! Only owner audio reaches the STT session, so only the owner
+        // ! can take the floor back. Live chat never cuts her off.
+        onSpeechStarted: () => {
+          session.bargeIn.speechStarted();
+        },
+        onSpeechStopped: () => {
+          session.bargeIn.speechStopped();
+        },
         onError: (error) => {
           logger.warn(`STT session error: ${error.message}`, { tag: 'voice' });
         },
@@ -131,6 +142,12 @@ export class DiscordVoice {
         }),
         speech: null,
         queue: Promise.resolve(),
+        turns: [],
+        nextTurnId: 1,
+        bargeIn: createSustainedSpeechTrigger({
+          delayMs: VOICE_BARGE_IN.sustainedSpeechMs,
+          onTrigger: (): void => this.interrupt(session),
+        }),
       };
 
       if (this.options.tts) {
@@ -206,6 +223,8 @@ export class DiscordVoice {
 
     this.sessions.delete(guildId);
 
+    session.bargeIn.cancel();
+
     // ? Flush pending speech first, so it still gets a text answer.
     session.speech?.stop();
     session.aggregator.flush();
@@ -213,6 +232,46 @@ export class DiscordVoice {
     session.decoder?.destroy();
 
     void session.sttSession.close();
+  }
+
+  // ? Owner speech sustained past the trigger window cuts every turn
+  // ? still in flight: generating replies get discarded on return,
+  // ? synthesizing and playing ones drop here with what was heard.
+  private interrupt(session: ActiveVoiceSession): void {
+    const active = session.turns.filter((turn) => !turn.interrupted);
+
+    if (active.length === 0) return;
+
+    const speechInterruptions = session.speech?.interrupt() ?? [];
+    const speaking = active.filter((turn) => turn.state !== 'generating');
+
+    speaking.forEach((turn, index) => {
+      turn.interrupted = true;
+      this.reportInterrupted(session, turn, speechInterruptions[index]?.heardRatio ?? 0);
+      this.removeTurn(session, turn);
+    });
+
+    for (const turn of active) turn.interrupted = true;
+
+    logger.info(
+      `Barge-in: interrupted ${active.length} turn(s) (${active.map((turn) => turn.state).join(', ')})`,
+      { tag: 'voice' },
+    );
+  }
+
+  private reportInterrupted(session: ActiveVoiceSession, turn: ActiveVoiceTurn, heardRatio: number): void {
+    this.options.onInterrupted?.({
+      conversationId: session.textChannel.id,
+      text: turn.text,
+      speech: turn.speech,
+      heardRatio,
+    });
+  }
+
+  private removeTurn(session: ActiveVoiceSession, turn: ActiveVoiceTurn): void {
+    const index = session.turns.indexOf(turn);
+
+    if (index >= 0) session.turns.splice(index, 1);
   }
 
   // ? One subscription per session; the provider handles silence.
@@ -271,6 +330,17 @@ export class DiscordVoice {
 
     const processStartedAt = Date.now();
 
+    const turn: ActiveVoiceTurn = {
+      id: session.nextTurnId,
+      state: 'generating',
+      text: null,
+      speech: null,
+      interrupted: false,
+    };
+
+    session.nextTurnId += 1;
+    session.turns.push(turn);
+
     try {
       const usage = utterance.usageSeconds !== undefined ? `, ${utterance.usageSeconds.toFixed(1)}s billed` : '';
       const latency = utterance.latencyMs !== undefined ? ` in ${utterance.latencyMs}ms` : '';
@@ -297,13 +367,48 @@ export class DiscordVoice {
       const response = await handler(incoming);
       const brainMs = Date.now() - brainStartedAt;
 
+      turn.text = response.text;
+      turn.speech = response.speech;
+
+      // ? Cut off while generating: the reply never posts or plays, and
+      // ? memory drops it to nothing heard. His interrupting utterance
+      // ? is already aggregating and answers next.
+      if (turn.interrupted) {
+        this.reportInterrupted(session, turn, 0);
+        this.removeTurn(session, turn);
+
+        return;
+      }
+
       if (response.text) {
         await session.textChannel.send({
           content: response.text,
           allowedMentions: { parse: [] },
         });
 
-        const speechTiming = session.speech && response.speech ? await session.speech.speak(response.speech) : null;
+        if (turn.interrupted) {
+          this.reportInterrupted(session, turn, 0);
+          this.removeTurn(session, turn);
+
+          return;
+        }
+
+        let speechTiming: SpeechTiming | null = null;
+
+        if (session.speech && response.speech) {
+          turn.state = 'synthesizing';
+
+          speechTiming = await session.speech.speak(response.speech, {
+            onState: (state): void => {
+              turn.state = state;
+            },
+            onDone: (): void => this.removeTurn(session, turn),
+          });
+        } else {
+          this.removeTurn(session, turn);
+        }
+
+        if (turn.interrupted) return;
 
         // ? Aggregation includes judge time; total runs to playback start, or
         // ? to the text reply when she cannot speak.
@@ -322,8 +427,12 @@ export class DiscordVoice {
           }),
           { tag: 'voice' },
         );
+      } else {
+        this.removeTurn(session, turn);
       }
     } catch (error) {
+      this.removeTurn(session, turn);
+
       logger.error('Failed to process voice utterance', { tag: 'voice', data: error });
     }
   }

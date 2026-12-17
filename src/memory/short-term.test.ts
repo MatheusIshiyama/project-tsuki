@@ -41,6 +41,45 @@ describe('ShortTermMemory', () => {
     expect(memory.history('discord:999:public')).toHaveLength(1);
   });
 
+  it('truncateAssistantTurn rewrites only the matching reply to what was heard', () => {
+    memory.remember('discord:111:personal', {
+      role: 'assistant',
+      authorName: null,
+      text: 'Earlier reply stays whole.',
+      speech: 'Earlier reply stays whole.',
+      at: new Date(),
+    });
+    memory.remember('discord:111:personal', {
+      role: 'assistant',
+      authorName: null,
+      text: 'First sentence heard. Second sentence cut.',
+      speech: 'First sentence heard. Second sentence cut.',
+      at: new Date(),
+    });
+
+    const truncated = memory.truncateAssistantTurn(
+      'discord:111:personal',
+      { text: 'First sentence heard. Second sentence cut.', speech: 'First sentence heard. Second sentence cut.' },
+      { text: 'First sentence heard.', speech: 'First sentence heard.' },
+    );
+
+    expect(truncated).toBe(true);
+
+    const history = memory.history('discord:111:personal');
+
+    expect(history[0]?.interrupted).toBeUndefined();
+    expect(history[1]).toMatchObject({ text: 'First sentence heard.', speech: 'First sentence heard.', interrupted: true });
+
+    // ? A second interrupt for the same reply finds nothing left to cut.
+    expect(
+      memory.truncateAssistantTurn(
+        'discord:111:personal',
+        { text: 'First sentence heard. Second sentence cut.', speech: null },
+        { text: '', speech: '' },
+      ),
+    ).toBe(false);
+  });
+
   it('expires turns past the ttl', () => {
     memory.remember('discord:111:personal', {
       role: 'user',

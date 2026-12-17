@@ -54,6 +54,7 @@ export class DiscordSurface implements Surface {
       tts: options.tts,
       speechPreparer: options.speechPreparer,
       voiceId: options.voiceId,
+      onInterrupted: options.onVoiceInterrupted,
     });
 
     this.client = new Client(DISCORD_CLIENT_OPTIONS);

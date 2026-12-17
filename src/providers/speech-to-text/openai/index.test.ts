@@ -61,7 +61,10 @@ interface FakeSession {
   session: Awaited<ReturnType<OpenAISTTProvider['openSession']>>;
 }
 
-async function openFake(utterances: STTUtterance[]): Promise<FakeSession> {
+async function openFake(
+  utterances: STTUtterance[],
+  activity?: { onSpeechStarted?: () => void; onSpeechStopped?: () => void },
+): Promise<FakeSession> {
   const socket = new FakeSocket();
   const provider = new OpenAISTTProvider({
     apiKey: 'test-key',
@@ -72,6 +75,8 @@ async function openFake(utterances: STTUtterance[]): Promise<FakeSession> {
     language: 'pt-BR',
     prompt: 'Tsuki, Bravan',
     onUtterance: (utterance) => utterances.push(utterance),
+    onSpeechStarted: activity?.onSpeechStarted,
+    onSpeechStopped: activity?.onSpeechStopped,
   });
 
   socket.emit('open', undefined);
@@ -134,6 +139,25 @@ describe('OpenAISTTProvider', () => {
 
     expect(utterances.map((utterance) => utterance.text)).toEqual(['first', 'second']);
     expect(utterances[0]?.usageSeconds).toBe(2);
+
+    await session.close();
+  });
+
+  it('reports VAD speech activity edges', async () => {
+    const edges: string[] = [];
+    const { socket, session } = await openFake([], {
+      onSpeechStarted: (): void => {
+        edges.push('started');
+      },
+      onSpeechStopped: (): void => {
+        edges.push('stopped');
+      },
+    });
+
+    socket.serverEvent({ type: 'input_audio_buffer.speech_started' });
+    socket.serverEvent({ type: 'input_audio_buffer.speech_stopped' });
+
+    expect(edges).toEqual(['started', 'stopped']);
 
     await session.close();
   });

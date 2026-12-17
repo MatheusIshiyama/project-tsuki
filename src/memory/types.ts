@@ -10,6 +10,10 @@ export interface ConversationTurn {
 
   // ? Assistant turns only. The private thought is never stored.
   speech?: string | null;
+
+  // ? Assistant turns cut off by barge-in; text and speech then hold
+  // ? only what was heard, never the full intended reply.
+  interrupted?: boolean;
   at: Date;
 }
 
@@ -79,4 +83,16 @@ export interface MemoryStore {
   markAccessed(ids: string[]): Promise<void>;
   update(id: string, update: MemoryUpdate): Promise<void>;
   remove(id: string): Promise<void>;
+}
+
+// ? Identifies the stored assistant turn an interrupt landed on, by the
+// ? exact reply the surface received.
+export interface InterruptedTurnMatch {
+  text: string | null;
+  speech: string | null;
+}
+
+export interface InterruptedTurnHeard {
+  text: string;
+  speech: string | null;
 }

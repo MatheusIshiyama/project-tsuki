@@ -41,6 +41,12 @@ const contractMarker = /(?:^|[\s{,])["']?(?:thought|text|speech|emotion|intensit
 
 const maxPlainSpeechLength = 2000;
 
+// ? History marker for a reply barge-in cut off, so she does not
+// ? pretend the heard part was the whole answer.
+function interruptedField(value: string | null | undefined): string {
+  return value ? `${value} [interrupted]` : '[interrupted before speaking]';
+}
+
 function cleanField(value: string | null | undefined): string | null {
   const trimmed = value?.trim();
 
@@ -137,7 +143,13 @@ export class Brain {
       role: turn.role,
       content:
         turn.role === 'assistant'
-          ? JSON.stringify({ thought: null, text: turn.text, speech: turn.speech ?? turn.text })
+          ? JSON.stringify({
+              thought: null,
+              // ? Marker rides the text field only; speech stays clean so
+              // ? she never learns to say it out loud.
+              text: turn.interrupted ? interruptedField(turn.text) : turn.text,
+              speech: turn.interrupted ? (turn.speech ?? '') : (turn.speech ?? turn.text),
+            })
           : turn.isOwner
             ? turn.text
             : `<from>${turn.authorName ?? 'unknown'}</from>: ${turn.text}`,

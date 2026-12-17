@@ -22,6 +22,9 @@ export interface DiscordVoiceOptions {
   // ? Null means deterministic cleanup only, no LLM preparation.
   speechPreparer: SpeechPreparer | null;
   voiceId: string;
+
+  // ? Null keeps the cut local; memory then keeps the full reply.
+  onInterrupted: VoiceInterruptedHandler | null;
 }
 
 export interface VoiceJoinRequest {
@@ -53,6 +56,9 @@ export interface ActiveVoiceSession extends VoiceSession {
   aggregator: UtteranceAggregator;
   speech: SpeechQueue | null;
   queue: Promise<void>;
+  turns: ActiveVoiceTurn[];
+  nextTurnId: number;
+  bargeIn: SustainedSpeechTrigger;
 }
 
 export interface VoiceAutoJoinInput {
@@ -201,7 +207,75 @@ export interface SpeechQueueOptions {
 
 export interface SpeechQueue {
   // ? Null when the reply was dropped, empty, or failed to synthesize.
-  speak(text: string): Promise<SpeechTiming | null>;
+  speak(text: string, options?: SpeechSpeakOptions): Promise<SpeechTiming | null>;
+
+  // ? Drops active and queued speech, reporting how much was heard.
+  interrupt(): SpeechInterruption[];
 
   stop(): void;
+}
+
+// ? Generating covers the brain call; synthesizing covers preparation
+// ? and synthesis, where she has not made a sound yet.
+export type VoiceTurnState = 'generating' | 'synthesizing' | 'playing';
+
+export interface ActiveVoiceTurn {
+  id: number;
+  state: VoiceTurnState;
+  text: string | null;
+  speech: string | null;
+  interrupted: boolean;
+}
+
+// ? heardRatio estimates the share of the reply that reached the owner;
+// ? memory truncates the stored turn to whole sentences inside it.
+export interface VoiceInterruptedEvent {
+  conversationId: string;
+  text: string | null;
+  speech: string | null;
+  heardRatio: number;
+}
+
+export type VoiceInterruptedHandler = (event: VoiceInterruptedEvent) => void;
+
+export type SpeechState = 'synthesizing' | 'playing';
+
+export interface SpeechSpeakOptions {
+  onState?: (state: SpeechState) => void;
+
+  // ? Playback ended, was dropped, or never started.
+  onDone?: () => void;
+}
+
+export interface SpeechInterruption {
+  state: SpeechState | 'queued';
+  heardRatio: number;
+}
+
+export interface SustainedSpeechTrigger {
+  speechStarted(): void;
+
+  speechStopped(): void;
+
+  cancel(): void;
+}
+
+export interface SustainedSpeechTriggerOptions {
+  delayMs: number;
+  onTrigger: () => void;
+  schedule?: AggregatorSchedule;
+}
+
+// ? One queued reply inside the speech queue, tracked so an interrupt
+// ? can report how much of it the owner heard.
+export interface SpeechQueueEntry {
+  generation: number;
+  state: SpeechState | 'queued' | 'done';
+  preparedText: string;
+  heardChars: number;
+  currentChunkChars: number;
+  playbackStartedAt: number | null;
+  playbackDurationMs: number | null;
+  interrupted: boolean;
+  options: SpeechSpeakOptions;
 }

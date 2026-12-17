@@ -29,6 +29,10 @@ export type STTUtteranceHandler = (utterance: STTUtterance) => void;
 
 export type STTPartialHandler = (text: string) => void;
 
+// ? Voice activity edges from the provider VAD, owner audio only here
+// ? because the surface feeds nothing else into the session.
+export type STTSpeechActivityHandler = () => void;
+
 export type STTErrorHandler = (error: STTError) => void;
 
 export interface STTSessionOptions {
@@ -40,6 +44,8 @@ export interface STTSessionOptions {
 
   onUtterance: STTUtteranceHandler;
   onPartial?: STTPartialHandler;
+  onSpeechStarted?: STTSpeechActivityHandler;
+  onSpeechStopped?: STTSpeechActivityHandler;
   onError?: STTErrorHandler;
 }
 

@@ -289,8 +289,15 @@ class OpenAISession implements STTSession {
 
     this.backoffMs = 1_000;
 
+    if (event.type === 'input_audio_buffer.speech_started') {
+      this.options.onSpeechStarted?.();
+
+      return;
+    }
+
     if (event.type === 'input_audio_buffer.speech_stopped') {
       this.speechStoppedAt = Date.now();
+      this.options.onSpeechStopped?.();
 
       return;
     }

@@ -21,6 +21,7 @@ import { OpenAISTTProvider } from '@/providers/speech-to-text/openai';
 import { QwenTTSProvider } from '@/providers/text-to-speech/qwen';
 import { QwenServiceSupervisor } from '@/providers/text-to-speech/qwen/service';
 import { DiscordSurface } from '@/surfaces/discord';
+import { truncateToHeardSentences } from '@/surfaces/discord/voice/barge-in';
 import { createEndpointJudge } from '@/surfaces/discord/voice/judge';
 import { createLlmSpeechPreparer } from '@/surfaces/discord/voice/speech-preparer';
 
@@ -175,6 +176,18 @@ async function bootstrap(): Promise<void> {
       memory.clearByPrefix(`discord:${channelId}/`);
     },
     onReflectRequest: (): Promise<ReflectionReport> => reflector.reflectNow(),
+
+    // ? Voice is owner only and personal, so the key mirrors the brain's.
+    onVoiceInterrupted: ({ conversationId, text, speech, heardRatio }): void => {
+      memory.truncateAssistantTurn(
+        `discord:${conversationId}:personal`,
+        { text, speech },
+        {
+          text: truncateToHeardSentences(text ?? '', heardRatio),
+          speech: speech === null ? null : truncateToHeardSentences(speech, heardRatio),
+        },
+      );
+    },
   });
 
   const shutdown = async (): Promise<void> => {
