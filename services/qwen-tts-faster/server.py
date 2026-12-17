@@ -112,6 +112,41 @@ for _logger_name in ("transformers.configuration_utils", "transformers.modeling_
     logging.getLogger(_logger_name).addFilter(DropTorchDtypeDeprecation())
 
 
+# ? The 25Hz tokenizer path imports pysox, which prints a missing
+# ? SoX banner and lets the shell complain when the binary is
+# ? absent. This service never uses SoX, so import it once here
+# ? with output muted and the later import stays silent. The
+# ? flush inside matters: buffered prints would leak after the
+# ? file descriptors are restored.
+def import_sox_quietly() -> None:
+    sys.stdout.flush()
+    sys.stderr.flush()
+    saved_out = os.dup(1)
+    saved_err = os.dup(2)
+    devnull = os.open(os.devnull, os.O_WRONLY)
+
+    try:
+        os.dup2(devnull, 1)
+        os.dup2(devnull, 2)
+
+        try:
+            import sox  # noqa: F401
+        except ImportError:
+            pass
+        finally:
+            sys.stdout.flush()
+            sys.stderr.flush()
+    finally:
+        os.dup2(saved_out, 1)
+        os.dup2(saved_err, 2)
+        os.close(devnull)
+        os.close(saved_out)
+        os.close(saved_err)
+
+
+import_sox_quietly()
+
+
 def load_env_file() -> None:
     """Load KEY=value pairs from a .env beside this file.
 
