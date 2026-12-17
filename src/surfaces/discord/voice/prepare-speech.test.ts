@@ -46,6 +46,29 @@ describe('prepareSpeechText', () => {
     );
   });
 
+  it('removes laughter shorthand at the end without orphan punctuation', () => {
+    expect(prepareSpeechText('Agora você fica rápido? O que isso quer dizer, kkk.', { language: 'pt-BR' })).toBe(
+      'Agora você fica rápido? O que isso quer dizer.',
+    );
+    expect(prepareSpeechText('That worked, haha!')).toBe('That worked!');
+  });
+
+  it('removes laughter shorthand mid sentence and at the start', () => {
+    expect(prepareSpeechText('foi engraçado kkkk, mas passou rsrs', { language: 'pt-BR' })).toBe('foi engraçado, mas passou.');
+    expect(prepareSpeechText('kkk, foi bom demais', { language: 'pt-BR' })).toBe('foi bom demais.');
+    expect(prepareSpeechText('huehue that huehuehue worked lol')).toBe('that worked.');
+  });
+
+  it('removes laughter variants with repeated letters', () => {
+    expect(prepareSpeechText('hahaha hehehe ahahah loool lmaooo rsrsrs')).toBe('');
+    expect(prepareSpeechText('kkkkkk')).toBe('');
+  });
+
+  it('never touches a word that merely contains laughter letters', () => {
+    expect(prepareSpeechText('The bookkeeper kept the skate, he said.')).toBe('The bookkeeper kept the skate, he said.');
+    expect(prepareSpeechText('Ele mora no RS e usa ketchup', { language: 'pt-BR' })).toBe('Ele mora no RS e usa ketchup.');
+  });
+
   it('leaves abbreviations untouched in every language, the LLM layer expands them', () => {
     expect(prepareSpeechText('vc tá btw', { language: 'pt-BR' })).toBe('vc tá btw.');
     expect(prepareSpeechText('vc tá btw', { language: 'ja' })).toBe('vc tá btw.');

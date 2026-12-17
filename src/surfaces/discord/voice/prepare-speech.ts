@@ -74,6 +74,23 @@ export function prepareSpeechText(text: string, options: PrepareSpeechTextOption
   // ? Emoticons carry tone in text and noise in audio.
   cleaned = cleaned.replace(/(^|\s)(?::\)|;\)|:D|:P|:p|:\(|<3|\^\^|xD|XD)(?=\s|$|[.!?,])/g, '$1');
 
+  // ? Laughter shorthand is tone in text and literal letters in
+  // ? audio: synthesis reads kkk out loud, and the LLM layer kept
+  // ? it in a live turn even after the gate paid for preparation.
+  // ? Removing it here covers both paths, the cleaned text before
+  // ? the gate and the model output cleaned again after it, and a
+  // ? reply that is only laughter plus clean prose no longer pays
+  // ? the LLM call at all. Pattern based, standalone tokens only,
+  // ? so a word that merely contains those letters is untouched.
+  // ? The rs form stays case sensitive: RS is a place, not laughter.
+  cleaned = cleaned.replace(/(?<![\p{L}\p{N}])(?:k{2,}|(?:hue){2,}|(?:hua){2,}|(?:hu){3,}|lo+l|lmao+|lmfao+)(?![\p{L}\p{N}])/giu, ' ');
+  cleaned = cleaned.replace(/(?<![\p{L}\p{N}])(?:(?:ha){2,}h?|(?:he){2,}h?|(?:ah){2,}a?)(?![\p{L}\p{N}])/giu, ' ');
+  cleaned = cleaned.replace(/(?<![\p{L}\p{N}])(?:rs|Rs)(?:rs)*(?![\p{L}\p{N}])/gu, ' ');
+
+  // ? Removal can orphan the comma that introduced the laughter.
+  cleaned = cleaned.replace(/,\s*([.!?…])/g, '$1');
+  cleaned = cleaned.replace(/(^|[.!?…])\s*,\s*/g, '$1 ');
+
   // ? Symbols with a spoken form. Digits stay digits; synthesis
   // ? reads numbers better than a hand-rolled expansion would.
   cleaned = cleaned.replace(/(\d)\s*%/g, portuguese ? '$1 por cento' : '$1 percent');
