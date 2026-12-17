@@ -1,6 +1,6 @@
 import { logger } from '@/core/logger';
+import { prepareSpeechText } from '@/core/prepare-speech';
 import { chunkSpeech } from '@/surfaces/discord/voice/chunker';
-import { prepareSpeechText } from '@/surfaces/discord/voice/prepare-speech';
 
 import type { SpeechQueueOptions, SpeechTiming } from '@/surfaces/discord/voice/types';
 

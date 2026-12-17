@@ -47,7 +47,7 @@ export class MemoryExtractor {
   }
 
   async extract(input: ExtractionInput): Promise<void> {
-    const { message, speech } = input;
+    const { message, text } = input;
 
     try {
       const visibleIn = this.visibleIn(message.mode);
@@ -81,7 +81,7 @@ export class MemoryExtractor {
           { role: 'system', content: systemPrompt },
           {
             role: 'user',
-            content: `${message.author.displayName}: ${message.text}\n${this.characterName}: ${speech}`,
+            content: `${message.author.displayName}: ${message.text}\n${this.characterName}: ${text}`,
           },
         ],
         { model: this.model, temperature: 0.2 },

@@ -34,7 +34,7 @@ Providers supply capabilities the engine consumes, behind small contracts:
 
 A character is a folder:
 
-- `soul.md`: who she is, how she talks, what she values. Written by the owner, stable, sent whole in the prompt. Keep it lean.
+- `soul.md`: who she is, how she talks, what she values. Written by the owner, stable, sent whole as the first system message. Sections are XML-tagged (`<identity>`, `<voice>`, `<output_format>`, `<examples>`), and examples show the literal compact JSON reply, so the output contract lives in the soul once and the engine never appends a second copy. Language and recalled memory go in a separate `<context>` system message. Keep it lean.
 - `character.json`: structured config such as language, voice and expression mapping, validated at load.
 - `voice.mp3` plus `voice.txt`, optional: a reference clip and its exact transcript. Together they clone her voice on the Base model. Half a pair warns at bootstrap and falls back to the preset voice.
 - `voice-model/`, optional: a merged Base-format fine-tuned checkpoint. When present, she clones on that model instead of the stock one. The reference pair is still required, because inference clones through the reference prompt.
@@ -43,7 +43,7 @@ The engine ships a sample character. A real character lives outside the reposito
 
 ## Voice replies
 
-A spoken reply is prepared before synthesis, because chat text is not spoken text. Deterministic cleanup removes markdown, links, mentions and other artifacts without rewriting words. An optional LLM layer on the memory model then expands abbreviations, numbers and symbols in the character language, since a dictionary per language does not scale. Timeout or failure falls back to the cleaned text, and the text channel always keeps the original.
+The brain reply carries three fields: thought, private and never posted or spoken; text, the chat version posted as written, where emoji and written laughter belong; and speech, the same reply clean for text-to-speech, with no emoji, written laughter or symbols. A spoken reply is still prepared before synthesis as a safety net. Deterministic cleanup removes markdown, links, mentions and other artifacts without rewriting words. An optional LLM layer on the memory model then expands abbreviations, numbers and symbols in the character language and removes written laughter that slipped through, since a dictionary per language does not scale. Timeout or failure falls back to the cleaned text, and the text channel always keeps the original.
 
 Replies synthesize whole in one call. Only above 600 characters do they split, into balanced large chunks that pipeline while playing, because short sentence chunks made the clone identity drift. A failed synthesis skips, and leaving voice stops playback and drops pending speech.
 

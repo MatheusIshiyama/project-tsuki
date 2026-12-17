@@ -21,9 +21,24 @@ export interface IncomingMessage {
 
 export interface CharacterResponse {
   thought: string | null;
+
+  // ? Chat version of the reply, posted as written. Emoji, written
+  // ? laughter and chat shorthand belong here, never in speech.
+  text: string | null;
+
+  // ? Spoken version of the same reply, clean for text-to-speech:
+  // ? no emoji, no written laughter in any language, no symbols,
+  // ? natural spoken form. Thought is private and reaches neither.
   speech: string | null;
   emotion: Emotion;
   intensity: number; // ? 0 to 1. Drives how strong the avatar expression should be.
+}
+
+export interface PrepareSpeechTextOptions {
+  // ? Character language code, for example pt-BR. Only the code and
+  // ? link placeholders and percent/ampersand localize in this
+  // ? generic pass; words themselves never change here.
+  language?: string;
 }
 
 export interface CharacterVoice {

@@ -1,15 +1,32 @@
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 
-import { parseCharacterResponse } from '@/core/brain';
+import { Brain, characterResponseFormat, parseCharacterResponse } from '@/core/brain';
+import { MemoryExtractor } from '@/memory/extraction';
+import { MemoryReflector } from '@/memory/reflection';
+import { ShortTermMemory } from '@/memory/short-term';
+import { LLMRouter } from '@/providers/llm';
+
+import type { Character, IncomingMessage } from '@/core/types';
+import type { MemoryStore } from '@/memory/types';
+import type { ChatMessage, CompleteOptions, LLMProvider } from '@/providers/llm/types';
+
+const wireSchema = z.object({
+  type: z.string(),
+  properties: z.record(z.string(), z.unknown()),
+  required: z.array(z.string()),
+  additionalProperties: z.boolean(),
+});
 
 describe('parseCharacterResponse', () => {
   it('parses a valid contract response unchanged', () => {
     const parsed = parseCharacterResponse(
-      '{"thought":"private note","speech":"hello there","emotion":"teasing","intensity":0.7}',
+      '{"thought":"private note","text":"hello there kkk","speech":"hello there","emotion":"teasing","intensity":0.7}',
     );
 
     expect(parsed).toEqual({
       thought: 'private note',
+      text: 'hello there kkk',
       speech: 'hello there',
       emotion: 'teasing',
       intensity: 0.7,
@@ -18,15 +35,17 @@ describe('parseCharacterResponse', () => {
 
   it('parses a valid contract response wrapped in prose', () => {
     const parsed = parseCharacterResponse(
-      'sure: {"thought":null,"speech":"wrapped reply","emotion":"neutral","intensity":0.5} done',
+      'sure: {"thought":null,"text":"wrapped reply","speech":"wrapped reply","emotion":"neutral","intensity":0.5} done',
     );
 
+    expect(parsed.text).toBe('wrapped reply');
     expect(parsed.speech).toBe('wrapped reply');
   });
 
   it('speaks plain prose with neutral defaults', () => {
     expect(parseCharacterResponse('  just a plain reply  ')).toEqual({
       thought: null,
+      text: 'just a plain reply',
       speech: 'just a plain reply',
       emotion: 'neutral',
       intensity: 0.5,
@@ -37,13 +56,40 @@ describe('parseCharacterResponse', () => {
     expect(parseCharacterResponse('use {name} in the template').speech).toBe('use {name} in the template');
   });
 
+  it('posts speech when text is missing', () => {
+    const parsed = parseCharacterResponse(
+      '{"thought":null,"speech":"spoken only","emotion":"neutral","intensity":0.5}',
+    );
+
+    expect(parsed.text).toBe('spoken only');
+    expect(parsed.speech).toBe('spoken only');
+  });
+
+  it('speaks cleaned text when speech is missing', () => {
+    const parsed = parseCharacterResponse(
+      '{"thought":null,"text":"**look** at this 🎉","emotion":"happy","intensity":0.6}',
+    );
+
+    expect(parsed.text).toBe('**look** at this 🎉');
+    expect(parsed.speech).toBe('look at this.');
+  });
+
+  it('keeps silence when text and speech are both null', () => {
+    const parsed = parseCharacterResponse(
+      '{"thought":"staying quiet","text":null,"speech":null,"emotion":"neutral","intensity":0.5}',
+    );
+
+    expect(parsed.text).toBeNull();
+    expect(parsed.speech).toBeNull();
+  });
+
   it('rejects an empty response', () => {
     expect(() => parseCharacterResponse('   ')).toThrow();
   });
 
   it('never speaks truncated JSON behind a prose prefix', () => {
     expect(() =>
-      parseCharacterResponse('wait, {"thought":"secret plan","speech":"almost there"'),
+      parseCharacterResponse('wait, {"thought":"secret plan","text":"almost there","speech":"almost there"'),
     ).toThrow();
   });
 
@@ -67,7 +113,197 @@ describe('parseCharacterResponse', () => {
     expect(() => parseCharacterResponse('here: {"answer":"not the contract"}')).toThrow();
   });
 
+  it('defaults emotion and intensity when the reply omits them', () => {
+    const parsed = parseCharacterResponse('{"thought":null,"text":"hello kkk","speech":"hello"}');
+
+    expect(parsed.emotion).toBe('neutral');
+    expect(parsed.intensity).toBe(0.5);
+  });
+
   it('rejects plain prose too long to speak', () => {
     expect(() => parseCharacterResponse('a'.repeat(2001))).toThrow();
+  });
+});
+
+describe('characterResponseFormat', () => {
+  it('carries every contract field as required for strict mode', () => {
+    const schema = wireSchema.parse(characterResponseFormat.schema);
+
+    expect(characterResponseFormat.name).toBe('character_response');
+    expect(Object.keys(schema.properties).sort()).toEqual(['speech', 'text', 'thought']);
+    expect([...schema.required].sort()).toEqual(['speech', 'text', 'thought']);
+    expect(schema.additionalProperties).toBe(false);
+    expect(characterResponseFormat.schema).not.toHaveProperty('$schema');
+  });
+});
+
+describe('Brain prompt assembly', () => {
+  const soul = '<identity>\nSample.\n</identity>\n\n<output_format>\nJSON.\n</output_format>';
+
+  const character: Character = {
+    name: 'Sample',
+    language: 'en',
+    soul,
+    voice: { voiceId: '' },
+    voiceReference: null,
+    voiceReferenceWarning: null,
+    voiceModelPath: null,
+    voiceModelWarning: null,
+    expressions: {
+      neutral: '',
+      happy: '',
+      excited: '',
+      sad: '',
+      angry: '',
+      surprised: '',
+      sleepy: '',
+      teasing: '',
+      soft: '',
+    },
+  };
+
+  const store: MemoryStore = {
+    add: async () => {
+      throw new Error('not used');
+    },
+    search: async () => [],
+    list: async () => [],
+    markAccessed: async () => {},
+    update: async () => {},
+    remove: async () => {},
+  };
+
+  function buildBrain(calls: ChatMessage[][], optionCalls: CompleteOptions[] = []): Brain {
+    const provider: LLMProvider = {
+      name: 'fake',
+      complete: async (messages, options) => {
+        calls.push(messages);
+        optionCalls.push(options);
+
+        return { text: '{"thought":null,"text":"hi there ^^","speech":"hi there"}', latencyMs: 1 };
+      },
+    };
+
+    const llm = new LLMRouter([provider]);
+    const memory = new ShortTermMemory({ filePath: 'runtime/test-short-term.json', maxTurns: 20, ttlMs: 60_000 });
+
+    memory.remember('discord:1:personal', {
+      role: 'user',
+      authorName: 'Owner',
+      isOwner: true,
+      text: 'earlier owner line',
+      at: new Date(),
+    });
+
+    memory.remember('discord:1:personal', {
+      role: 'assistant',
+      authorName: null,
+      text: 'earlier reply kkk',
+      speech: 'earlier reply',
+      at: new Date(),
+    });
+
+    memory.remember('discord:1:personal', {
+      role: 'user',
+      authorName: 'Guest',
+      isOwner: false,
+      text: 'guest line',
+      at: new Date(),
+    });
+
+    return new Brain({
+      character,
+      llm,
+      memory,
+      longTermMemory: store,
+      reranker: { name: 'fake', score: async () => ({ scores: [], latencyMs: 0 }) },
+      extractor: new MemoryExtractor({ llm, store, model: 'fake', characterName: 'Sample' }),
+      reflector: new MemoryReflector({
+        llm,
+        store,
+        model: 'fake',
+        characterName: 'Sample',
+        stateFilePath: 'runtime/test-reflection.json',
+      }),
+      personaModel: 'fake',
+    });
+  }
+
+  const ownerMessage: IncomingMessage = {
+    surface: 'discord',
+    conversationId: '1',
+    mode: 'personal',
+    author: { id: 'owner', displayName: 'Owner', isOwner: true },
+    text: 'hello again',
+    priority: 10,
+    receivedAt: new Date(),
+  };
+
+  it('sends the soul whole, context second, and never repeats the contract', async () => {
+    const calls: ChatMessage[][] = [];
+    const brain = buildBrain(calls);
+
+    await brain.handle(ownerMessage);
+
+    const messages = calls[0] ?? [];
+
+    expect(messages[0]).toEqual({ role: 'system', content: soul });
+    expect(messages[1]?.role).toBe('system');
+    expect(messages[1]?.content).toContain('<context>');
+    expect(messages[1]?.content).toContain('Your primary language is en.');
+    expect(messages[1]?.content).not.toContain('thought');
+    expect(messages.filter((message) => message.content.includes('<output_format>'))).toHaveLength(1);
+  });
+
+  it('replays history raw with the from tag only for non-owners', async () => {
+    const calls: ChatMessage[][] = [];
+    const brain = buildBrain(calls);
+
+    await brain.handle(ownerMessage);
+
+    const messages = calls[0] ?? [];
+
+    expect(messages[2]).toEqual({ role: 'user', content: 'earlier owner line' });
+    expect(messages[3]).toEqual({
+      role: 'assistant',
+      content: '{"thought":null,"text":"earlier reply kkk","speech":"earlier reply"}',
+    });
+    expect(messages[4]).toEqual({ role: 'user', content: '<from>Guest</from>: guest line' });
+    expect(messages[5]).toEqual({ role: 'user', content: 'hello again' });
+  });
+
+  it('wraps a non-owner message in the from tag', async () => {
+    const calls: ChatMessage[][] = [];
+    const brain = buildBrain(calls);
+
+    await brain.handle({
+      ...ownerMessage,
+      mode: 'public',
+      author: { id: 'guest', displayName: 'Guest', isOwner: false },
+      text: 'hi from chat',
+    });
+
+    const messages = calls[0] ?? [];
+
+    expect(messages[messages.length - 1]).toEqual({ role: 'user', content: '<from>Guest</from>: hi from chat' });
+  });
+
+  it('asks the persona model with the restored sampling settings and no token cap', async () => {
+    const calls: ChatMessage[][] = [];
+    const optionCalls: CompleteOptions[] = [];
+    const brain = buildBrain(calls, optionCalls);
+
+    await brain.handle(ownerMessage);
+
+    // ? Exact match on purpose: a maxTokens cap sneaking back in
+    // ? would truncate the thought, text and speech JSON.
+    expect(optionCalls[0]).toEqual({
+      model: 'fake',
+      temperature: 0.85,
+      topP: 0.95,
+      frequencyPenalty: 0.3,
+      presencePenalty: 0.2,
+      responseFormat: characterResponseFormat,
+    });
   });
 });

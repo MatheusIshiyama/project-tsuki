@@ -1,4 +1,4 @@
-import type { PrepareSpeechTextOptions } from '@/surfaces/discord/voice/types';
+import type { PrepareSpeechTextOptions } from '@/core/types';
 
 // ? Chat text is written to be read, not spoken. Markdown markers,
 // ? emoji, mentions, links and code blocks make synthesis stumble
@@ -10,7 +10,10 @@ import type { PrepareSpeechTextOptions } from '@/surfaces/discord/voice/types';
 // ? abbreviations, numbers and symbols in whatever language the
 // ? character speaks, is the LLM layer in speech-preparer.ts,
 // ? because a dictionary per language does not scale. This pass is
-// ? also the fallback when that layer is off or fails. Normal
+// ? also the fallback when that layer is off or fails. Written
+// ? laughter is not stripped here: the brain contract keeps it in
+// ? the chat text field and out of speech at generation, and the
+// ? LLM layer removes it when it still slips through. Normal
 // ? punctuation and foreign technical terms are preserved.
 export function prepareSpeechText(text: string, options: PrepareSpeechTextOptions = {}): string {
   const portuguese = (options.language ?? '').toLowerCase().startsWith('pt');
@@ -73,23 +76,6 @@ export function prepareSpeechText(text: string, options: PrepareSpeechTextOption
 
   // ? Emoticons carry tone in text and noise in audio.
   cleaned = cleaned.replace(/(^|\s)(?::\)|;\)|:D|:P|:p|:\(|<3|\^\^|xD|XD)(?=\s|$|[.!?,])/g, '$1');
-
-  // ? Laughter shorthand is tone in text and literal letters in
-  // ? audio: synthesis reads kkk out loud, and the LLM layer kept
-  // ? it in a live turn even after the gate paid for preparation.
-  // ? Removing it here covers both paths, the cleaned text before
-  // ? the gate and the model output cleaned again after it, and a
-  // ? reply that is only laughter plus clean prose no longer pays
-  // ? the LLM call at all. Pattern based, standalone tokens only,
-  // ? so a word that merely contains those letters is untouched.
-  // ? The rs form stays case sensitive: RS is a place, not laughter.
-  cleaned = cleaned.replace(/(?<![\p{L}\p{N}])(?:k{2,}|(?:hue){2,}|(?:hua){2,}|(?:hu){3,}|lo+l|lmao+|lmfao+)(?![\p{L}\p{N}])/giu, ' ');
-  cleaned = cleaned.replace(/(?<![\p{L}\p{N}])(?:(?:ha){2,}h?|(?:he){2,}h?|(?:ah){2,}a?)(?![\p{L}\p{N}])/giu, ' ');
-  cleaned = cleaned.replace(/(?<![\p{L}\p{N}])(?:rs|Rs)(?:rs)*(?![\p{L}\p{N}])/gu, ' ');
-
-  // ? Removal can orphan the comma that introduced the laughter.
-  cleaned = cleaned.replace(/,\s*([.!?…])/g, '$1');
-  cleaned = cleaned.replace(/(^|[.!?…])\s*,\s*/g, '$1 ');
 
   // ? Symbols with a spoken form. Digits stay digits; synthesis
   // ? reads numbers better than a hand-rolled expansion would.

@@ -11,5 +11,5 @@ export interface MemoryExtractorOptions {
 
 export interface ExtractionInput {
   message: IncomingMessage;
-  speech: string;
+  text: string;
 }

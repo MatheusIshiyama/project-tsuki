@@ -200,13 +200,6 @@ export interface UtteranceAggregator {
 
 export type AudioPlayHandler = (audio: Buffer) => Promise<void>;
 
-export interface PrepareSpeechTextOptions {
-  // ? Character language code, for example pt-BR. Only the code and
-  // ? link placeholders and percent/ampersand localize in this
-  // ? generic pass; words themselves never change here.
-  language?: string;
-}
-
 // ? Why a cleaned reply is worth an LLM speech preparation call.
 // ? Null from the gate means clean prose that synthesis reads fine
 // ? as written, so the call is skipped and the turn stays fast.

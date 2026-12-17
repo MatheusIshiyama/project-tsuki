@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { prepareSpeechText } from '@/surfaces/discord/voice/prepare-speech';
+import { prepareSpeechText } from '@/core/prepare-speech';
 
 describe('prepareSpeechText', () => {
   it('keeps a normal reply and its prosody untouched', () => {
@@ -46,27 +46,11 @@ describe('prepareSpeechText', () => {
     );
   });
 
-  it('removes laughter shorthand at the end without orphan punctuation', () => {
+  it('leaves written laughter alone, the brain contract keeps it out of speech', () => {
     expect(prepareSpeechText('Agora você fica rápido? O que isso quer dizer, kkk.', { language: 'pt-BR' })).toBe(
-      'Agora você fica rápido? O que isso quer dizer.',
+      'Agora você fica rápido? O que isso quer dizer, kkk.',
     );
-    expect(prepareSpeechText('That worked, haha!')).toBe('That worked!');
-  });
-
-  it('removes laughter shorthand mid sentence and at the start', () => {
-    expect(prepareSpeechText('foi engraçado kkkk, mas passou rsrs', { language: 'pt-BR' })).toBe('foi engraçado, mas passou.');
-    expect(prepareSpeechText('kkk, foi bom demais', { language: 'pt-BR' })).toBe('foi bom demais.');
-    expect(prepareSpeechText('huehue that huehuehue worked lol')).toBe('that worked.');
-  });
-
-  it('removes laughter variants with repeated letters', () => {
-    expect(prepareSpeechText('hahaha hehehe ahahah loool lmaooo rsrsrs')).toBe('');
-    expect(prepareSpeechText('kkkkkk')).toBe('');
-  });
-
-  it('never touches a word that merely contains laughter letters', () => {
-    expect(prepareSpeechText('The bookkeeper kept the skate, he said.')).toBe('The bookkeeper kept the skate, he said.');
-    expect(prepareSpeechText('Ele mora no RS e usa ketchup', { language: 'pt-BR' })).toBe('Ele mora no RS e usa ketchup.');
+    expect(prepareSpeechText('That worked, haha!')).toBe('That worked, haha!');
   });
 
   it('leaves abbreviations untouched in every language, the LLM layer expands them', () => {

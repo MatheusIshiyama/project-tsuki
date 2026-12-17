@@ -1,6 +1,6 @@
 import { logger } from '@/core/logger';
+import { prepareSpeechText } from '@/core/prepare-speech';
 import { needsSpeechPreparation } from '@/surfaces/discord/voice/needs-speech-preparation';
-import { prepareSpeechText } from '@/surfaces/discord/voice/prepare-speech';
 
 import type { LlmSpeechPreparerOptions, SpeechPreparer } from '@/surfaces/discord/voice/types';
 
@@ -44,6 +44,7 @@ export function createLlmSpeechPreparer(options: LlmSpeechPreparerOptions): Spee
               'Rewrite only for spoken delivery, in that language.',
               'Expand chat abbreviations and shorthand, numbers, dates, times, currency and symbols into the words a person would say.',
               'Remove any remaining markdown, emoji, links, mentions or code artifacts.',
+              'Remove written laughter in any language, such as kkk, rsrs, jajaja or haha, instead of expanding it. It is tone in text and literal letters in audio.',
               'A placeholder sentence about leaving code or a link in the chat stays, rendered naturally in the character language.',
               'Preserve meaning, facts, names, personality, tone, sentence order and foreign technical terms exactly.',
               'Keep natural spoken forms as they are. Do not formalize the voice.',

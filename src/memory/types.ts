@@ -5,7 +5,17 @@ import type { Mode } from '@/core/types';
 export interface ConversationTurn {
   role: 'user' | 'assistant';
   authorName: string | null;
+
+  // ? User turns only: the owner replays raw, anyone else replays
+  // ? wrapped in a <from> tag, the convention the persona
+  // ? examples teach. Absent on assistant and older turns.
+  isOwner?: boolean;
   text: string;
+
+  // ? Assistant turns only: the spoken version beside the posted
+  // ? text, so history replay teaches both fields. The private
+  // ? thought is never stored. Absent on user and older turns.
+  speech?: string | null;
   at: Date;
 }
 

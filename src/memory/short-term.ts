@@ -10,7 +10,9 @@ import type { ConversationTurn, ShortTermMemoryOptions } from '@/memory/types';
 const storedTurnSchema = z.object({
   role: z.enum(['user', 'assistant']),
   authorName: z.string().nullable(),
+  isOwner: z.boolean().optional(),
   text: z.string(),
+  speech: z.string().nullable().optional(),
   at: z.string(),
 });
 

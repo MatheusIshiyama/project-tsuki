@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { logger } from '@/core/logger';
+import { prepareSpeechText } from '@/core/prepare-speech';
 
 import type { Character, CharacterResponse, IncomingMessage, Mode } from '@/core/types';
 import type { MemoryExtractor } from '@/memory/extraction';
@@ -8,24 +9,61 @@ import type { MemoryReflector } from '@/memory/reflection';
 import type { ShortTermMemory } from '@/memory/short-term';
 import type { MemoryMatch, MemoryStore } from '@/memory/types';
 import type { LLMRouter } from '@/providers/llm';
+import type { ResponseFormat } from '@/providers/llm/types';
 import type { RerankerProvider } from '@/providers/reranker/types';
 
+// ? text and speech are optional in the raw output so a model that
+// ? omits one still answers through the fallbacks below instead of
+// ? failing the turn. The normalized response always carries both.
 const responseSchema = z.object({
   thought: z.string().nullable(),
-  speech: z.string().nullable(),
-  emotion: z.enum(['neutral', 'happy', 'excited', 'sad', 'angry', 'surprised', 'sleepy', 'teasing', 'soft']),
-  intensity: z.number().min(0).max(1),
+  text: z.string().nullable().optional(),
+  speech: z.string().nullable().optional(),
+  // ? Emotion and intensity are not in the soul contract or the
+  // ? examples, so the model is never asked for them. They stay
+  // ? optional here so a reply that carries them still parses,
+  // ? and the normalized response defaults them below until an
+  // ? avatar expression consumer asks the model for them again.
+  emotion: z.enum(['neutral', 'happy', 'excited', 'sad', 'angry', 'surprised', 'sleepy', 'teasing', 'soft']).optional(),
+  intensity: z.number().min(0).max(1).optional(),
 });
+
+// ? Wire schema for structured outputs, derived from the parser
+// ? schema so the two can never drift. Strict mode demands every
+// ? property in required plus additionalProperties false, so text
+// ? and speech are required on the wire even though the parser
+// ? accepts them missing: null still means silence or fallback,
+// ? and a model that omits a field anyway only happens on the
+// ? downgraded plain request, where the fallbacks below apply.
+// ? The $schema marker is the only piece the provider does not
+// ? want. The prompt still spells the shape out and
+// ? parseCharacterResponse still guards the reply, because a model
+// ? or endpoint without structured outputs falls back to plain
+// ? requests with no format at all.
+const { $schema: _schemaMarker, ...characterResponseSchema } = z.toJSONSchema(
+  responseSchema.omit({ emotion: true, intensity: true }).required({ text: true, speech: true }),
+);
+
+export const characterResponseFormat: ResponseFormat = {
+  name: 'character_response',
+  schema: characterResponseSchema,
+};
 
 // ? Plain prose is speakable, attempted JSON never is. A model that
 // ? starts the contract and breaks it may have written its private
 // ? thought into the text, so any contract marker, in any position
 // ? and with any quoting, fails the turn instead of being spoken.
-const contractMarker = /(?:^|[\s{,])["']?(?:thought|speech|emotion|intensity)["']?\s*:|```\s*json/i;
+const contractMarker = /(?:^|[\s{,])["']?(?:thought|text|speech|emotion|intensity)["']?\s*:|```\s*json/i;
 
 const maxPlainSpeechLength = 2000;
 
-export function parseCharacterResponse(text: string): CharacterResponse {
+function cleanField(value: string | null | undefined): string | null {
+  const trimmed = value?.trim();
+
+  return trimmed ? trimmed : null;
+}
+
+export function parseCharacterResponse(text: string, language?: string): CharacterResponse {
   const trimmed = text.trim();
 
   if (!trimmed) throw new Error('Persona model returned an empty response');
@@ -44,7 +82,22 @@ export function parseCharacterResponse(text: string): CharacterResponse {
 
     // ? A complete JSON object with the wrong shape is still attempted
     // ? JSON, never prose to speak raw.
-    if (candidate !== undefined) return responseSchema.parse(candidate);
+    if (candidate !== undefined) {
+      const parsed = responseSchema.parse(candidate);
+      const replyText = cleanField(parsed.text);
+      const replySpeech = cleanField(parsed.speech);
+
+      return {
+        thought: parsed.thought,
+        // ? Missing text posts the spoken version; missing speech
+        // ? speaks the chat version through deterministic cleanup,
+        // ? so markdown and emoji never reach synthesis either way.
+        text: replyText ?? replySpeech,
+        speech: replySpeech ?? (replyText ? prepareSpeechText(replyText, { language }) || null : null),
+        emotion: parsed.emotion ?? 'neutral',
+        intensity: parsed.intensity ?? 0.5,
+      };
+    }
   } else if (start === 0 || contractMarker.test(trimmed)) {
     throw new Error('Persona model returned attempted JSON that does not parse');
   }
@@ -55,6 +108,7 @@ export function parseCharacterResponse(text: string): CharacterResponse {
 
   return {
     thought: null,
+    text: trimmed,
     speech: trimmed,
     emotion: 'neutral',
     intensity: 0.5,
@@ -96,12 +150,21 @@ export class Brain {
   async handle(message: IncomingMessage): Promise<CharacterResponse> {
     const key = `${message.surface}:${message.conversationId}:${message.mode}`;
 
+    // ? History replays raw, the way the persona examples teach:
+    // ? the owner message as it came, anyone else wrapped in a
+    // ? <from> tag, and her reply as the compact JSON contract.
+    // ? Thought is the one field never replayed, because it is
+    // ? never stored. Turns saved before isOwner existed replay
+    // ? as someone else, so clear short-term memory after this
+    // ? change instead of letting old turns misidentify the owner.
     const history = this.memory.history(key).map((turn) => ({
       role: turn.role,
       content:
         turn.role === 'assistant'
-          ? JSON.stringify({ thought: null, speech: turn.text, emotion: 'neutral', intensity: 0.5 })
-          : `${turn.authorName}: ${turn.text}`,
+          ? JSON.stringify({ thought: null, text: turn.text, speech: turn.speech ?? turn.text })
+          : turn.isOwner
+            ? turn.text
+            : `<from>${turn.authorName ?? 'unknown'}</from>: ${turn.text}`,
     }));
 
     const recentContext = this.memory
@@ -178,9 +241,13 @@ export class Brain {
         ]
       : [];
 
-    const systemPrompt = [
-      this.character.soul,
-      '',
+    // ? The soul is the whole persona prompt, XML sections and
+    // ? examples included, and the output contract lives inside
+    // ? it once. Engine context the soul cannot know, language
+    // ? and recalled memory, goes in a second system message
+    // ? instead of being appended to the persona.
+    const contextPrompt = [
+      '<context>',
       `Your primary language is ${this.character.language}. Speak it by default.`,
       'Switch languages only when the person is clearly speaking another language to you, or explicitly asks you to.',
       'Quoted text, code, names and technical terms do not count as a language switch.',
@@ -188,49 +255,69 @@ export class Brain {
       '',
       'You have a long-term memory. Important things from your conversations are kept automatically and come back to you when relevant. You do not need a tool or permission to remember, and you should never claim you cannot keep something.',
       ...memoryBlock,
-      '',
-      'Respond with JSON only, no markdown, in this shape:',
-      '{"thought": string|null, "speech": string|null, "emotion": string, "intensity": number}',
-      'thought is your private inner monologue. speech is what you say out loud.',
-      'emotion must be one of: neutral, happy, excited, sad, angry, surprised, sleepy, teasing, soft.',
-      'intensity is between 0 and 1.',
+      '</context>',
     ].join('\n');
 
     try {
+      // ? Sampling restored from the original maay-ai persona call
+      // ? (temperature 0.85, topP 0.95, frequencyPenalty 0.3,
+      // ? presencePenalty 0.2). The old maxTokens cap of 250 stays
+      // ? out on purpose: the old contract was thought plus speech,
+      // ? the current one adds text, and a cap that truncates the
+      // ? JSON mid-reply fails the turn into silence.
       const result = await this.llm.complete(
         [
           {
             role: 'system',
-            content: systemPrompt,
+            content: this.character.soul,
+          },
+          {
+            role: 'system',
+            content: contextPrompt,
           },
           ...history,
           {
             role: 'user',
-            content: message.text,
+            // ? No <from> tag means the owner talking directly,
+            // ? the convention the persona examples teach.
+            content: message.author.isOwner ? message.text : `<from>${message.author.displayName}</from>: ${message.text}`,
           },
         ],
-        { model: this.personaModel, temperature: 0.8 },
+        {
+          model: this.personaModel,
+          temperature: 0.85,
+          topP: 0.95,
+          frequencyPenalty: 0.3,
+          presencePenalty: 0.2,
+          responseFormat: characterResponseFormat,
+        },
       );
 
-      const parsed = parseCharacterResponse(result.text);
+      const parsed = parseCharacterResponse(result.text, this.character.language);
 
       this.memory.remember(key, {
         role: 'user',
         authorName: message.author.displayName,
+        isOwner: message.author.isOwner,
         text: message.text,
         at: message.receivedAt,
       });
 
-      if (parsed.speech) {
+      if (parsed.text) {
         this.memory.remember(key, {
           role: 'assistant',
           authorName: null,
-          text: parsed.speech,
+          text: parsed.text,
+          speech: parsed.speech,
           at: new Date(),
         });
 
+        // ? Extraction sees the chat text, the full reply as posted.
+        // ? Speech is the same reply cleaned for synthesis, so it
+        // ? carries nothing extra to learn and drops tone markers
+        // ? that can matter. Thought never reaches extraction.
         if (message.author.isOwner) {
-          void this.learn(message, parsed.speech);
+          void this.learn(message, parsed.text);
         }
       }
 
@@ -241,6 +328,7 @@ export class Brain {
 
       return {
         thought: null,
+        text: null,
         speech: null,
         emotion: 'neutral',
         intensity: 0.5,
@@ -251,8 +339,8 @@ export class Brain {
   // ? Extraction first, then the reflection trigger counts what extraction
   // ? just stored. Both swallow their own failures, so learning never
   // ? breaks the conversation.
-  private async learn(message: IncomingMessage, speech: string): Promise<void> {
-    await this.extractor.extract({ message, speech });
+  private async learn(message: IncomingMessage, text: string): Promise<void> {
+    await this.extractor.extract({ message, text });
     await this.reflector.maybeReflect();
   }
 }

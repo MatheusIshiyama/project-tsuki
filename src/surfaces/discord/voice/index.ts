@@ -305,13 +305,13 @@ export class DiscordVoice {
       const response = await handler(incoming);
       const brainMs = Date.now() - brainStartedAt;
 
-      if (response.speech) {
+      if (response.text) {
         await session.textChannel.send({
-          content: response.speech,
+          content: response.text,
           allowedMentions: { parse: [] },
         });
 
-        const speechTiming = session.speech ? await session.speech.speak(response.speech) : null;
+        const speechTiming = session.speech && response.speech ? await session.speech.speak(response.speech) : null;
 
         // ? Silence is the fixed VAD window that closed his turn,
         // ? aggregation includes the judge, and the rest is measured.

@@ -61,9 +61,9 @@ async function execute(context: DiscordContext, message: Message): Promise<void>
   try {
     const response = await context.handler(incoming);
 
-    if (response.speech) {
+    if (response.text) {
       await message.reply({
-        content: response.speech,
+        content: response.text,
         allowedMentions: { parse: [], repliedUser: false },
       });
     }
