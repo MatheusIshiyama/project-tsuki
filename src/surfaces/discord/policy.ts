@@ -1,4 +1,17 @@
-import type { MessageAccessDecision, MessageAccessInput } from '@/surfaces/discord/types';
+import type { Mode } from '@/core/types';
+import type { MessageAccessDecision, MessageAccessInput, ModeResolutionInput } from '@/surfaces/discord/types';
+
+// ? Mode belongs to the channel, threads inherit the parent. A DM is personal
+// ? for the owner only; anyone else gets no mode and silence.
+export function resolveMode(input: ModeResolutionInput): Mode | null {
+  if (!input.guildId) return input.authorId === input.ownerId ? 'personal' : null;
+
+  const channelId = input.isThread ? input.parentChannelId : input.channelId;
+
+  if (!channelId) return null;
+
+  return input.configs.get(channelId)?.mode ?? null;
+}
 
 export function isAddressedByName(characterName: string, content: string): boolean {
   const name = characterName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

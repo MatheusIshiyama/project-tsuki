@@ -70,6 +70,16 @@ export interface DiscordEvent {
   register: (context: DiscordContext) => void;
 }
 
+export interface ModeResolutionInput {
+  guildId: string | null;
+  channelId: string;
+  parentChannelId: string | null;
+  isThread: boolean;
+  authorId: string;
+  ownerId: string;
+  configs: ReadonlyMap<string, ChannelConfig>;
+}
+
 export interface MessageAccessInput {
   mode: Mode | null;
   isOwner: boolean;

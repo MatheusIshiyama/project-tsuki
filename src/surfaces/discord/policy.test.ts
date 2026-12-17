@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
-import { decideMessageAccess, isAddressedByName } from '@/surfaces/discord/policy';
+import { decideMessageAccess, isAddressedByName, resolveMode } from '@/surfaces/discord/policy';
 
-import type { MessageAccessInput } from '@/surfaces/discord/types';
+import type { ChannelConfig } from '@/database/types';
+import type { MessageAccessInput, ModeResolutionInput } from '@/surfaces/discord/types';
 
 function input(overrides: Partial<MessageAccessInput> = {}): MessageAccessInput {
   return {
@@ -57,5 +58,45 @@ describe('isAddressedByName', () => {
   it('escapes regex characters in the name', () => {
     expect(isAddressedByName('M.ay', 'oi M.ay')).toBe(true);
     expect(isAddressedByName('M.ay', 'oi Mxay')).toBe(false);
+  });
+});
+
+describe('resolveMode', () => {
+  function config(channelId: string, mode: ChannelConfig['mode']): ChannelConfig {
+    return { surface: 'discord', guildId: 'guild', channelId, mode, createdAt: '', updatedAt: '' };
+  }
+
+  const configs = new Map<string, ChannelConfig>([
+    ['public-channel', config('public-channel', 'public')],
+    ['personal-channel', config('personal-channel', 'personal')],
+  ]);
+
+  function resolution(overrides: Partial<ModeResolutionInput> = {}): ModeResolutionInput {
+    return {
+      guildId: 'guild',
+      channelId: 'public-channel',
+      parentChannelId: null,
+      isThread: false,
+      authorId: 'guest',
+      ownerId: 'owner',
+      configs,
+      ...overrides,
+    };
+  }
+
+  it('makes an owner DM personal and a stranger DM silent', () => {
+    expect(resolveMode(resolution({ guildId: null, authorId: 'owner' }))).toBe('personal');
+    expect(resolveMode(resolution({ guildId: null, authorId: 'guest' }))).toBeNull();
+  });
+
+  it('stays silent in unconfigured channels, audit included', () => {
+    expect(resolveMode(resolution({ channelId: 'audit-channel' }))).toBeNull();
+  });
+
+  it('threads inherit the parent mode, never their own row', () => {
+    expect(
+      resolveMode(resolution({ channelId: 'thread', parentChannelId: 'personal-channel', isThread: true })),
+    ).toBe('personal');
+    expect(resolveMode(resolution({ channelId: 'public-channel', parentChannelId: null, isThread: true }))).toBeNull();
   });
 });

@@ -2,21 +2,11 @@ import { Events } from 'discord.js';
 
 import { logger } from '@/core/logger';
 import { DISCORD_PUBLIC_COOLDOWN_MS } from '@/surfaces/discord/config';
-import { decideMessageAccess, isAddressedByName } from '@/surfaces/discord/policy';
+import { decideMessageAccess, isAddressedByName, resolveMode } from '@/surfaces/discord/policy';
 
-import type { IncomingMessage, Mode } from '@/core/types';
+import type { IncomingMessage } from '@/core/types';
 import type { DiscordContext, DiscordEvent } from '@/surfaces/discord/types';
 import type { Message } from 'discord.js';
-
-function resolveMode(context: DiscordContext, message: Message): Mode | null {
-  if (!message.guildId) return message.author.id === context.ownerId ? 'personal' : null;
-
-  const channelId = message.channel.isThread() ? message.channel.parentId : message.channelId;
-
-  if (!channelId) return null;
-
-  return context.configs.get(channelId)?.mode ?? null;
-}
 
 function isAddressed(context: DiscordContext, message: Message): boolean {
   if (context.client.user && message.mentions.has(context.client.user, { ignoreEveryone: true, ignoreRoles: true })) return true;
@@ -25,7 +15,15 @@ function isAddressed(context: DiscordContext, message: Message): boolean {
 }
 
 async function execute(context: DiscordContext, message: Message): Promise<void> {
-  const mode = resolveMode(context, message);
+  const mode = resolveMode({
+    guildId: message.guildId,
+    channelId: message.channelId,
+    parentChannelId: message.channel.isThread() ? message.channel.parentId : null,
+    isThread: message.channel.isThread(),
+    authorId: message.author.id,
+    ownerId: context.ownerId,
+    configs: context.configs,
+  });
   const isOwner = message.author.id === context.ownerId;
 
   if (!mode) return;
